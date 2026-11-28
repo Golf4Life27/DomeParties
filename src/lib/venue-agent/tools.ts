@@ -252,7 +252,8 @@ function bookingLink(p: VenueProfile) {
   return {
     link: p.booking.partyUrl,
     how_it_works: p.booking.howItWorks || 'Pick a time and pay the deposit there.',
-    note: 'That page shows live times. Nothing is held until the guest finishes there.',
+    // Nov 27: "That page shows live times" here led a chat to tell a guest a 6 PM slot was open. The chat can't see the page.
+    note: "You can't see what this page shows. Never say a time, lane, bay or slot is open, available or free. Say the guest picks a time on the page and nothing is held until they finish there. If they want a time confirmed, offer to have the team confirm it with hand_to_team.",
   }
 }
 

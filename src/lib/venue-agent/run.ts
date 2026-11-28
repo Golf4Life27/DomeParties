@@ -33,6 +33,10 @@ function fallback(p: VenueProfile) {
 /** A template stand-in where a number or name should be: $X, $N, [price], {amount}. */
 export const hasStandIn = (t: string) => /\$[A-Z]{1,2}\b|\[(?:price|amount|total|x|name|date)\]|\{\{?\s*\w+\s*\}\}?/i.test(t)
 
+/** A reply that says a time or slot is open, which the chat can never see (Nov 27: "pick a live 6 PM time"). */
+export const claimsOpenTime = (t: string) =>
+  /\b(?:live|open|available|free)\s+(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+)?(?:times?|slots?|spots?|openings?)\b|\b(?:times?|slots?|spots?|lanes?|bays?|simulators?)\s+(?:is|are|looks?|seems?)\s+(?:still\s+)?(?:open|available|free)\b|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+(?:time\s+|slot\s+)?(?:is|looks|seems)\s+(?:still\s+)?(?:open|available|free)\b|\b(?:has|have|shows?)\s+(?:an?\s+)?(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+)?(?:opening|availability)\b/i.test(t)
+
 export async function runVenueAgent(
   p: VenueProfile,
   history: ChatTurn[],
@@ -43,6 +47,7 @@ export async function runVenueAgent(
   // What the chat passed to the team, so the self-test can show it.
   const handoffs: unknown[] = []
   let rewrote = false
+  let rewroteTime = false
   const today = todayIn(p.timeZone, opts.now)
   const system = venueSystemPrompt(p)
   const messages: Anthropic.MessageParam[] = history.map((t) => ({ role: t.role === 'guest' ? 'user' : 'assistant', content: t.text }))
@@ -78,6 +83,12 @@ export async function runVenueAgent(
         rewrote = true
         messages.push({ role: 'assistant', content: response.content })
         messages.push({ role: 'user', content: 'Rewrite your last reply for the guest without stand-ins like $X: use the real amounts the tools gave you, or leave the number out. Reply with the rewritten message only.' })
+        continue
+      }
+      if (text && claimsOpenTime(text) && !rewroteTime && step < MAX_STEPS - 1) {
+        rewroteTime = true
+        messages.push({ role: 'assistant', content: response.content })
+        messages.push({ role: 'user', content: "Rewrite your last reply for the guest without saying any time, lane, bay or slot is open or available: you can't see that. Say they can pick a time on the booking page, or offer to have the team confirm the time. Reply with the rewritten message only." })
         continue
       }
       return { reply: text || fallback(p), toolsUsed, handoffs, usage, cutOff: false }

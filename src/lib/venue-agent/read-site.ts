@@ -78,14 +78,14 @@ async function fetchFirstPage(start: URL): Promise<{ url: URL; html: string } | 
   return fetchPage(start, true)
 }
 
-async function fetchPage(start: URL, strict = false): Promise<{ url: URL; html: string } | null> {
+async function fetchPage(start: URL, strict = false, timeoutMs = 8000): Promise<{ url: URL; html: string } | null> {
   let url = start
   for (let hop = 0; hop < 4; hop++) {
     await assertPublic(url)
     const res = await fetch(url, {
       redirect: 'manual',
       headers: { 'user-agent': READER_USER_AGENT, accept: 'text/html' },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location')
@@ -102,6 +102,8 @@ async function fetchPage(start: URL, strict = false): Promise<{ url: URL; html: 
     if (strict && [401, 403, 429, 503].includes(res.status)) {
       throw new SiteError(`${start.hostname}'s security settings won't let us read it. Paste your party page or upload a PDF of it instead.`)
     }
+    // A page the site was too busy to send (often after three asked at once) is worth one more try.
+    if ([403, 429, 503].includes(res.status)) throw new Error(`busy ${res.status}`)
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('html')) return null
     const reader = res.body?.getReader()
     if (!reader) return null
@@ -284,6 +286,11 @@ export function otherLanguage(path: string, homePath: string): boolean {
   return !h || h[1].toLowerCase() !== m[1].toLowerCase()
 }
 
+/** True when a page's text shows a price ("$349", "£25.00", "29.99 €"). */
+export function hasPriceText(text: string): boolean {
+  return /[$£€]\s?\d|\d(?:[.,]\d{2})?\s?(?:€|(?:EUR|USD|GBP|AUD)\b)/.test(text)
+}
+
 /** A link scoring this high is a party page, whose own links are followed. */
 const PARTY_PAGE = 4
 
@@ -348,6 +355,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
     }
   }
   let pricePageTaken = false
+  const failed: { url: URL; score: number; order: number }[] = []
   while (pages.length < maxPages && queue.length) {
     // Best first; ties keep the order the site lists them in.
     queue.sort((a, b) => b.score - a.score || a.order - b.order)
@@ -367,7 +375,14 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       }
     }
     for (const c of batch) seen.add(c.url.toString())
-    const got = await Promise.all(batch.map((c) => fetchPage(c.url).catch(() => null)))
+    const got = await Promise.all(
+      batch.map((c) =>
+        fetchPage(c.url).catch(() => {
+          failed.push(c)
+          return null
+        }),
+      ),
+    )
     got.forEach((page, i) => {
       if (!page || pages.length >= maxPages || pages.some((x) => x.url === page.url.toString())) return
       pages.push({ url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
@@ -377,6 +392,26 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       if (batch[i].score >= PARTY_PAGE) enqueue(page.html, page.url)
     })
   }
+  // Nov 27: Castle Fun Center's packages page lists "starting at $349", but only its home page was
+  // read (twice), so the chat told guests prices aren't online. When no page read shows a price, the
+  // best party, package and pricing pages that failed or timed out get one more try, one at a time
+  // and with longer to answer, before the setup gives up on prices.
+  if (!pages.some((p) => hasPriceText(p.text))) {
+    const retry = failed
+      .filter((f) => f.score > 0 && !pages.some((p) => p.url === f.url.toString()))
+      .sort((a, b) => b.score - a.score || a.order - b.order)
+      .slice(0, 3)
+    for (const c of retry) {
+      const page = await fetchPage(c.url, false, 15000).catch(() => null)
+      if (!page || pages.some((x) => x.url === page.url.toString())) continue
+      if (pages.length >= maxPages) pages.splice(pages.length - 1, 1, { url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
+      else pages.push({ url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
+      for (const h of bookingHostsIn(page.html, page.url)) bookingHosts.add(h)
+      if (hasPriceText(htmlToText(page.html))) break
+    }
+  }
+  // One line per setup so a missed page can be traced in the logs: counts and page paths only.
+  console.info(`venue-reader ${first.url.hostname}: read ${pages.length} [${pages.map((p) => new URL(p.url).pathname).join(' ')}], failed ${failed.length} [${failed.map((f) => f.url.pathname).join(' ')}], left ${queue.length}, prices seen ${pages.some((p) => hasPriceText(p.text))}`)
   // Best first across every page read; a menu or anything scored below zero is never read.
   pdfLinks.sort((a, b) => b.score - a.score)
   const pdfs: { url: string }[] = []
