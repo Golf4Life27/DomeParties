@@ -115,3 +115,16 @@ test('translated copies of a site are skipped, country paths are not (Nov 20: T-
   assert.equal(otherLanguage('/de/feiern', '/de/'), false)
   assert.equal(otherLanguage('/parties', '/'), false)
 })
+
+test('links with unquoted addresses are found (minified sites, Castle Fun Center Nov 29)', () => {
+  const base = new URL('https://thecastlefuncenter.com/')
+  const html = `<li><a\nhref=https://thecastlefuncenter.com/birthday-party-packages/ >Birthday Party Packages</a></li>
+    <a href=/parties-groups/>Parties / Groups</a><a class=x href="/faqs/">FAQs</a><a href=#top>Top</a>`
+  const got = linksIn(html, base).map((l) => [l.url.pathname, l.text])
+  assert.deepEqual(got, [
+    ['/birthday-party-packages/', 'Birthday Party Packages'],
+    ['/parties-groups/', 'Parties / Groups'],
+    ['/faqs/', 'FAQs'],
+  ])
+  assert.deepEqual(bookingHostsIn('<iframe src=https://book.roller.app/x width=600></iframe>', base), ['book.roller.app'])
+})

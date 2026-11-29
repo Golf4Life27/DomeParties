@@ -144,8 +144,8 @@ export function cfDecode(hex: string): string | null {
 
 function unhideEmails(html: string): string {
   return html
-    .replace(/<(a|span)\b[^>]*data-cfemail=["']([0-9a-f]+)["'][^>]*>[\s\S]*?<\/\1>/gi, (m, _t, hex) => cfDecode(hex) ?? m)
-    .replace(/href=["'][^"']*\/cdn-cgi\/l\/email-protection#([0-9a-f]+)["']/gi, (m, hex) => {
+    .replace(/<(a|span)\b[^>]*data-cfemail=["']?([0-9a-f]+)["']?[^>]*>[\s\S]*?<\/\1>/gi, (m, _t, hex) => cfDecode(hex) ?? m)
+    .replace(/href=["']?[^"'\s>]*\/cdn-cgi\/l\/email-protection#([0-9a-f]+)["']?/gi, (m, hex) => {
       const e = cfDecode(hex)
       return e ? `href="mailto:${e}"` : m
     })
@@ -167,11 +167,13 @@ export function htmlToText(html: string): string {
 
 export function linksIn(html: string, base: URL): { url: URL; text: string }[] {
   const out: { url: URL; text: string }[] = []
-  for (const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+  // Nov 29: Castle Fun Center's site is minified with unquoted attributes (href=https://…), so no
+  // link on its home page matched and the packages page was never found. Both forms count.
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:["']([^"'#]+)["']|([^\s"'<>#`=]+)(?=[\s>]))[^>]*>([\s\S]*?)<\/a>/gi)) {
     try {
-      const url = new URL(decode(m[1]), base)
+      const url = new URL(decode(m[1] ?? m[2]), base)
       url.hash = ''
-      out.push({ url, text: htmlToText(m[2]).slice(0, 80) })
+      out.push({ url, text: htmlToText(m[3]).slice(0, 80) })
     } catch {
       /* not a link we can follow */
     }
@@ -203,9 +205,9 @@ const NOT_BOOKING = /(^|\.)(googletagmanager\.com|google\.com|doubleclick\.net|y
 /** Hosts of off-site iframes and of links to known booking tools. */
 export function bookingHostsIn(html: string, base: URL): string[] {
   const hosts = new Set<string>()
-  for (const m of html.matchAll(/<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+  for (const m of html.matchAll(/<iframe\b[^>]*?\bsrc\s*=\s*(?:["']([^"']+)["']|([^\s"'<>`=]+)(?=[\s>]))/gi)) {
     try {
-      const u = new URL(decode(m[1]), base)
+      const u = new URL(decode(m[1] ?? m[2]), base)
       if (bare(u.hostname) !== bare(base.hostname) && !NOT_BOOKING.test(u.hostname)) hosts.add(u.hostname)
     } catch {
       /* not a usable address */
