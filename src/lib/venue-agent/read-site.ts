@@ -311,6 +311,16 @@ export function linkScore(text: string, path: string): number {
   return n
 }
 
+/** One key per page: www and bare host, letter case, a trailing slash and tracking or gallery
+ *  parameters don't make a new page. Nov 29: Triad Lanes spent 2 of 8 reads on www copies of
+ *  pages already read, and Exeter 4 of 8 on "View fullsize" photo links (?itemId=) of its lanes page. */
+export function pageKey(u: URL): string {
+  const q = new URLSearchParams(u.search)
+  for (const k of [...q.keys()]) if (/^(itemid|utm_\w+|fbclid|gclid|mc_\w+|_ga|ref)$/i.test(k)) q.delete(k)
+  const rest = q.toString()
+  return `${bare(u.hostname)}${u.pathname.replace(/\/+$/, '').toLowerCase() || '/'}${rest ? `?${rest}` : ''}`
+}
+
 export async function readVenueSite(input: string, opts: { maxPages?: number; extraPages?: string[] } = {}): Promise<SitePages> {
   const maxPages = opts.maxPages ?? MAX_PAGES
   const home = normaliseUrl(input)
@@ -328,7 +338,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   const allLinks = linksIn(first.html, first.url)
   const bookingHosts = new Set(bookingHostsIn(first.html, first.url))
   const pdfLinks = rankedPdfLinksIn(first.html, first.url)
-  const seen = new Set([first.url.toString()])
+  const seen = new Set([pageKey(first.url)])
   const queue: { url: URL; score: number; order: number }[] = []
   let order = 0
   const enqueue = (html: string, base: URL) => {
@@ -337,10 +347,10 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       if (!(KEYWORDS.test(l.text) || KEYWORDS.test(l.url.pathname))) continue
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
-      const key = l.url.toString()
+      const key = pageKey(l.url)
       if (seen.has(key)) continue
       const score = linkScore(l.text, l.url.pathname)
-      const had = queue.find((q) => q.url.toString() === key)
+      const had = queue.find((q) => pageKey(q.url) === key)
       if (had) had.score = Math.max(had.score, score)
       else queue.push({ url: l.url, score, order: order++ })
     }
@@ -350,7 +360,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   for (const e of opts.extraPages ?? []) {
     try {
       const u = normaliseUrl(e)
-      if (!sameSite(u.hostname, first.url.hostname) || seen.has(u.toString())) continue
+      if (!sameSite(u.hostname, first.url.hostname) || seen.has(pageKey(u))) continue
       queue.push({ url: u, score: 100, order: order++ })
     } catch {
       /* not an address */
@@ -376,7 +386,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
         }
       }
     }
-    for (const c of batch) seen.add(c.url.toString())
+    for (const c of batch) seen.add(pageKey(c.url))
     const got = await Promise.all(
       batch.map((c) =>
         fetchPage(c.url).catch(() => {
@@ -386,8 +396,12 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       ),
     )
     got.forEach((page, i) => {
-      if (!page || pages.length >= maxPages || pages.some((x) => x.url === page.url.toString())) return
-      pages.push({ url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
+      if (!page || pages.length >= maxPages) return
+      const text = htmlToText(page.html).slice(0, 12000)
+      // A redirect or a second address for a page already read, or the same page under another name.
+      if (pages.some((x) => pageKey(new URL(x.url)) === pageKey(page.url) || x.text === text)) return
+      seen.add(pageKey(page.url))
+      pages.push({ url: page.url.toString(), text })
       for (const h of bookingHostsIn(page.html, page.url)) bookingHosts.add(h)
       for (const r of rankedPdfLinksIn(page.html, page.url)) if (!pdfLinks.some((x) => x.url.toString() === r.url.toString())) pdfLinks.push(r)
       // A party page often links each package from its own page: follow those too.
@@ -400,12 +414,12 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   // and with longer to answer, before the setup gives up on prices.
   if (!pages.some((p) => hasPriceText(p.text))) {
     const retry = failed
-      .filter((f) => f.score > 0 && !pages.some((p) => p.url === f.url.toString()))
+      .filter((f) => f.score > 0 && !pages.some((p) => pageKey(new URL(p.url)) === pageKey(f.url)))
       .sort((a, b) => b.score - a.score || a.order - b.order)
       .slice(0, 3)
     for (const c of retry) {
       const page = await fetchPage(c.url, false, 15000).catch(() => null)
-      if (!page || pages.some((x) => x.url === page.url.toString())) continue
+      if (!page || pages.some((x) => pageKey(new URL(x.url)) === pageKey(page.url))) continue
       if (pages.length >= maxPages) pages.splice(pages.length - 1, 1, { url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
       else pages.push({ url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
       for (const h of bookingHostsIn(page.html, page.url)) bookingHosts.add(h)

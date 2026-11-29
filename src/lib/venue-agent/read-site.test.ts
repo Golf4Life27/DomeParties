@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -127,4 +127,13 @@ test('links with unquoted addresses are found (minified sites, Castle Fun Center
     ['/faqs/', 'FAQs'],
   ])
   assert.deepEqual(bookingHostsIn('<iframe src=https://book.roller.app/x width=600></iframe>', base), ['book.roller.app'])
+})
+
+test('one key per page: www, case, trailing slash and photo or tracking parameters are the same page', () => {
+  const k = (s: string) => pageKey(new URL(s))
+  assert.equal(k('https://www.triadlanes.com/Events-Parties/Birthday-Parties'), k('https://triadlanes.com/events-parties/birthday-parties/'))
+  assert.equal(k('https://shooterspub.squarespace.com/lanes?itemId=on7dy9i1'), k('https://shooterspub.squarespace.com/lanes'))
+  assert.equal(k('https://x.com/parties?utm_source=fb'), k('https://x.com/parties'))
+  assert.notEqual(k('https://x.com/page?id=parties'), k('https://x.com/page?id=pricing'))
+  assert.notEqual(k('https://x.com/parties'), k('https://x.com/pricing'))
 })
