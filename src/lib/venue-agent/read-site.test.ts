@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -136,4 +136,24 @@ test('one key per page: www, case, trailing slash and photo or tracking paramete
   assert.equal(k('https://x.com/parties?utm_source=fb'), k('https://x.com/parties'))
   assert.notEqual(k('https://x.com/page?id=parties'), k('https://x.com/page?id=pricing'))
   assert.notEqual(k('https://x.com/parties'), k('https://x.com/pricing'))
+})
+
+test('event calendars are not party pages, and dated event and archive pages are never read (Birdie Boyz Nov 29: 4 of 8 reads)', () => {
+  const cal = (s: string) => calendarArchive(new URL(s, 'https://www.birdieboyzindoorgolf.com/'))
+  assert.ok(cal('/events-calendar/eventdetail/269/-/halloween'))
+  assert.ok(cal('/events-calendar/eventdetail/482/-/halloween-scramble'))
+  assert.ok(cal('/events-calendar/eventsbyyear/2026/-'))
+  assert.ok(cal('/events-calendar/monthcalendar/2026/10/-'))
+  assert.ok(cal('/events/2026/10/'))
+  assert.ok(cal('/events/?month=2026-10'))
+  assert.ok(cal('/calendar/2026-10-31'))
+  assert.ok(cal('/events/list/?tribe-bar-date=2026-10-31'))
+  // Real party and event pages are still read.
+  for (const p of ['/events-calendar', '/private-events', '/events', '/birthday-parties', '/event-packages', '/rates', '/group-events/corporate'])
+    assert.equal(cal(p), false, p)
+  // The calendar itself may be read when nothing better is left, but its links are not followed.
+  assert.ok(linkScore('Events Calendar', '/events-calendar') < 4)
+  assert.ok(linkScore('Rates', '/rates') > linkScore('Events Calendar', '/events-calendar'))
+  assert.ok(linkScore('Private Events', '/private-events') >= 4)
+  assert.ok(linkScore('Events', '/events') >= 4)
 })

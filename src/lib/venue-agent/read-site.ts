@@ -308,7 +308,20 @@ export function linkScore(text: string, path: string): number {
   if (/bowl|banquet|hall|rental/.test(s)) n += 3
   if (/hour|faq|book|reserv|menu|food|lane|bay|simulator|room/.test(s)) n += 1
   if (/league|teams?\b(?! ?build)|member|career|job|employ|blog|news|waiver|privacy|terms|login|account|gift ?card|cart/.test(s)) n -= 4
+  // An events calendar lists one-off public events, not party packages: never a party page.
+  if (/calendar/.test(s)) n -= 6
   return n
+}
+
+/** Dated calendar pages: one event's own page, a month, week, day or year view, or a dated
+ *  archive. Nov 29: Birdie Boyz spent 4 of 8 reads on its Halloween event pages and its 2026 and
+ *  October calendars. A one-off event is not a party package, so these are never read. */
+export function calendarArchive(u: URL): boolean {
+  const s = `${u.pathname}${u.search}`.toLowerCase()
+  return (
+    /event-?detail|events?-?by-?(year|month|day|week)|(month|week|day|year)-?calendar|\/calendar\/|\/(19|20)\d\d\/\d{1,2}(\/|$)|[?&](month|year|date|day|week|ical|tribe-bar-date)=/.test(s) ||
+    /\.ics$/.test(u.pathname)
+  )
 }
 
 /** One key per page: www and bare host, letter case, a trailing slash and tracking or gallery
@@ -347,6 +360,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       if (!(KEYWORDS.test(l.text) || KEYWORDS.test(l.url.pathname))) continue
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
+      if (calendarArchive(l.url)) continue
       const key = pageKey(l.url)
       if (seen.has(key)) continue
       const score = linkScore(l.text, l.url.pathname)
