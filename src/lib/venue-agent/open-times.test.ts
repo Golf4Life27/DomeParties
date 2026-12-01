@@ -19,3 +19,11 @@ test('a page shows a price only when it writes one', () => {
   assert.ok(hasPriceText('Ab 29,99 € pro Person'))
   assert.ok(!hasPriceText('Call us to book your party! Open 11AM - 10PM'))
 })
+
+test('open-time guard: every written claim is caught and no safe line is flagged (Dec 1: was 7 of 24 caught, 2 of 24 safe flagged)', async () => {
+  const { OPEN_TIME_CLAIMS, SAFE_LINES } = await import('./open-times.cases')
+  assert.deepEqual(OPEN_TIME_CLAIMS.filter((t) => !claimsOpenTime(t)), [])
+  assert.deepEqual(SAFE_LINES.filter((t) => claimsOpenTime(t)), [])
+  // A claim inside a longer reply is still caught; a hedge in one sentence doesn't hide a claim in the next.
+  assert.ok(claimsOpenTime("Thanks for asking! I can't see the calendar. But Saturday at 6 is wide open."))
+})

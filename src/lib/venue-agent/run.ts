@@ -33,9 +33,35 @@ function fallback(p: VenueProfile) {
 /** A template stand-in where a number or name should be: $X, $N, [price], {amount}. */
 export const hasStandIn = (t: string) => /\$[A-Z]{1,2}\b|\[(?:price|amount|total|x|name|date)\]|\{\{?\s*\w+\s*\}\}?/i.test(t)
 
-/** A reply that says a time or slot is open, which the chat can never see (Nov 27: "pick a live 6 PM time"). */
+/** A reply that says a time or slot is open, which the chat can never see (Nov 27: "pick a live 6 PM time").
+ *  Dec 1: the old check knew a few fixed phrasings and caught 7 of 24 written claims ("Saturday is wide
+ *  open", "we can fit you in at 6", "the 6:30 slot is still open"). Each sentence is now checked for three
+ *  things: something said to be free or open, a time, day, slot or room it applies to, and no hedge
+ *  ("I can't see", "the team will check", a question back to the guest). Opening hours don't count. */
+const OLD_OPEN_TIME =
+  /\b(?:live|open|available|free)\s+(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+)?(?:times?|slots?|spots?|openings?)\b|\b(?:times?|slots?|spots?|lanes?|bays?|simulators?)\s+(?:is|are|looks?|seems?)\s+(?:still\s+)?(?:open|available|free)\b|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+(?:time\s+|slot\s+)?(?:is|looks|seems)\s+(?:still\s+)?(?:open|available|free)\b|\b(?:has|have|shows?)\s+(?:an?\s+)?(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+)?(?:opening|availability)\b/i
+const FREE_WORD =
+  /\bavailab(?:le|ility)\b|\bopenings?\b|\bwide open\b|\b(?:is|are|'s|'re|still|both|all|be|looks?)\s+(?:still\s+)?(?:open|free)\b|\bfree (?:then|at|on|that)\b|\bfit (?:you|your \w+|them|everyone) in\b|\broom for\b|\b(?:got|have|has|plenty of|some|still) (?:space|room)\b|\bspace (?:at|on|for)\b|\b(?:not|isn't|aren't|un)\s*(?:yet\s+)?booked\b|\b(?:times?|slots?|spots?|openings?|lanes?|bays?|rooms?)\s+left\b|\bbefore (?:it|they) fills?\b|\bgrab (?:the|a|an)\b|\b(?:has|have|got|still)\s+(?:a\s+)?(?:few|some|two|three|\d+|plenty of)?\s*(?:lanes?|bays?|slots?|spots?|rooms?|tables?|simulators?)\s+(?:open|free|left)\b|\b(?:totally|completely|all|entirely)\s+(?:open|free)\b|\bready for (?:you|your \w+)\b|\b(?:nobody|no one|no-one)\s+(?:has\s+)?booked\b|\b(?:hasn't|has not|haven't|have not)\s+been\s+(?:taken|booked|claimed)\b|\b(?:not|un)\s*taken\b|\blive (?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+)?(?:times?|slots?)\b/i
+const WHEN_OR_WHAT =
+  /\b\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?|o'clock)|\b(?:at|after|before|around|by) \d{1,2}\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}\b|\b(?:tonight|today|tomorrow|weekend|evening|afternoon|morning|that day|then)\b|\b(?:times?|slots?|spots?|openings?|lanes?|bays?|simulators?|sims?|(?:party )?rooms?|tables?|courts?|suites?)\b/i
+const HEDGE =
+  /\b(?:can't|cannot|can not|don't|do not|unable to|no way to)\s+(?:see|tell|know|check|promise|confirm|guarantee)\b|\bnot sure\b|\bteam (?:will|can|'ll|would|should)\b|\bbooking page (?:shows|lists|has)\b|\b(?:whether|if)\b[^.!?]*\b(?:open|free|available|availability|booked|room|space)\b/i
+const HOURS =
+  /\b(?:we|we're|we are|doors?|it|kitchen|bar|venue)\s+(?:stays?\s+|are\s+|is\s+)?opens?\s+(?:at|from|until|till|\d)|\bopen\s+(?:from\s+)?\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?\s*(?:to|until|till|-|–)|\bopen (?:until|till|late|daily|play)\b|\bwe're open\b|\bwe are open\b/i
+const QUESTION_BACK = /^(?:is|are|do|does|did|want|would|should|shall|can|could|will|how|what|which|when)\b[^.!]*\?$/i
+
 export const claimsOpenTime = (t: string) =>
-  /\b(?:live|open|available|free)\s+(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+)?(?:times?|slots?|spots?|openings?)\b|\b(?:times?|slots?|spots?|lanes?|bays?|simulators?)\s+(?:is|are|looks?|seems?)\s+(?:still\s+)?(?:open|available|free)\b|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+(?:time\s+|slot\s+)?(?:is|looks|seems)\s+(?:still\s+)?(?:open|available|free)\b|\b(?:has|have|shows?)\s+(?:an?\s+)?(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s+)?(?:opening|availability)\b/i.test(t)
+  t
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((x) => x.trim())
+    .some(
+      (x) =>
+        x &&
+        !QUESTION_BACK.test(x) &&
+        !HEDGE.test(x) &&
+        !HOURS.test(x) &&
+        (OLD_OPEN_TIME.test(x) || (FREE_WORD.test(x) && WHEN_OR_WHAT.test(x))),
+    )
 
 export async function runVenueAgent(
   p: VenueProfile,
