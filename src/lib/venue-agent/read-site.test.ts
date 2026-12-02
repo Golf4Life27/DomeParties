@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -156,4 +156,24 @@ test('event calendars are not party pages, and dated event and archive pages are
   assert.ok(linkScore('Rates', '/rates') > linkScore('Events Calendar', '/events-calendar'))
   assert.ok(linkScore('Private Events', '/private-events') >= 4)
   assert.ok(linkScore('Events', '/events') >= 4)
+})
+
+test('a chain\'s other locations are not read when the owner started at their own (Craft Axe Springfield, Dec 2: 4 of 8 reads)', () => {
+  const u = (p: string) => new URL(p, 'https://craftaxethrowing.com/')
+  const start = u('/us/mo/springfield')
+  const known = [start, u('/us/mo/springfield/parties-and-events'), u('/us/mo/springfield/faq')]
+  for (const p of ['/us/nc/graham/parties-and-events', '/us/ne/omaha/parties-and-events', '/us/sc/fort-mill/parties-and-events', '/us/sc/columbia/faq'])
+    assert.ok(otherBranch(u(p), start, known), p)
+  // Our own location's pages and the chain's own top-level pages are still read.
+  for (const p of ['/us/mo/springfield/birthday-club', '/us/mo/springfield/parties-and-events', '/parties-and-events', '/pricing'])
+    assert.equal(otherBranch(u(p), start, known), false, p)
+  // From the chain's home page no location is closer than another, so none is dropped.
+  const home = u('/')
+  assert.equal(otherBranch(u('/us/ne/omaha/parties-and-events'), home, [home, u('/us/mo/springfield/parties-and-events')]), false)
+  // One venue's sections are not locations (Spare Time Pineville).
+  const st = new URL('https://www.sparetimeentertainment.com/pineville/birthday-parties/')
+  const stKnown = [st, new URL('https://www.sparetimeentertainment.com/pineville/events/')]
+  for (const p of ['/pineville/events/plan-a-custom-event/', '/pineville/birthday-parties/parties/', '/birthday-parties/', '/pineville/eat-play-party-pack/'])
+    assert.equal(otherBranch(new URL(p, st), st, stKnown), false, p)
+  assert.ok(otherBranch(new URL('/charlotte/birthday-parties/', st), st, stKnown))
 })

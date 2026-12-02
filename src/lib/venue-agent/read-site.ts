@@ -324,6 +324,28 @@ export function calendarArchive(u: URL): boolean {
   )
 }
 
+/** The same page at another location of a chain. Dec 2: started from Craft Axe Throwing's Springfield
+ *  page, 4 of 8 reads went to the Graham, Omaha, Columbia and Fort Mill party pages, linked from the
+ *  chain's all-locations page, and Springfield's own FAQ was never read, so a Springfield demo was built
+ *  partly from other cities' prices. A link is another location's copy when a page we already know has
+ *  the same last part and the same depth, and that known page sits closer to where the owner started. */
+export function otherBranch(link: URL, start: URL, known: URL[]): boolean {
+  const segs = (u: URL) => u.pathname.toLowerCase().split('/').filter(Boolean)
+  const shared = (a: string[], b: string[]) => {
+    let i = 0
+    while (i < a.length && i < b.length && a[i] === b[i]) i++
+    return i
+  }
+  const l = segs(link)
+  if (l.length < 2) return false
+  const s = segs(start)
+  const near = shared(l, s)
+  return known.some((k) => {
+    const ks = segs(k)
+    return ks.length === l.length && ks[ks.length - 1] === l[l.length - 1] && ks.join('/') !== l.join('/') && shared(ks, s) > near
+  })
+}
+
 /** One key per page: www and bare host, letter case, a trailing slash and tracking or gallery
  *  parameters don't make a new page. Nov 29: Triad Lanes spent 2 of 8 reads on www copies of
  *  pages already read, and Exeter 4 of 8 on "View fullsize" photo links (?itemId=) of its lanes page. */
@@ -361,6 +383,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
       if (calendarArchive(l.url)) continue
+      if (otherBranch(l.url, first.url, [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))])) continue
       const key = pageKey(l.url)
       if (seen.has(key)) continue
       const score = linkScore(l.text, l.url.pathname)
@@ -385,6 +408,11 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   while (pages.length < maxPages && queue.length) {
     // Best first; ties keep the order the site lists them in.
     queue.sort((a, b) => b.score - a.score || a.order - b.order)
+    // A link queued before its own location's copy was found is dropped once that copy is known.
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const others = [first.url, ...queue.filter((_, j) => j !== i).map((q) => q.url), ...pages.map((x) => new URL(x.url))]
+      if (queue[i].score < 100 && otherBranch(queue[i].url, first.url, others)) queue.splice(i, 1)
+    }
     const batch = queue.splice(0, Math.min(BATCH, maxPages - pages.length))
     // Nov 19: party pages filled all 8 reads and the venue's own pricing page was never opened, on
     // 2 of 10 venues. The best-scored pricing page always gets one of the first reads.
