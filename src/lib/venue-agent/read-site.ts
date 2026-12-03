@@ -320,8 +320,26 @@ export function calendarArchive(u: URL): boolean {
   const s = `${u.pathname}${u.search}`.toLowerCase()
   return (
     /event-?detail|events?-?by-?(year|month|day|week)|(month|week|day|year)-?calendar|\/calendar\/|\/(19|20)\d\d\/\d{1,2}(\/|$)|[?&](month|year|date|day|week|ical|tribe-bar-date)=/.test(s) ||
-    /\.ics$/.test(u.pathname)
+    /\.ics$/.test(u.pathname) ||
+    oneEventPage(u)
   )
+}
+
+/** One public event's own page, found by the shape of its address. Dec 3, across 41 demo venues: Royal
+ *  Scot spent 4 of 8 reads on single events under /event/ (a billiards tournament, a ball demo) and Hub
+ *  City 4 of 8 on dated clinics under /events/<venue>/ ("january-ladies-clinic-fridays-900-1000"). A
+ *  one-off event is not a party package. Caught: anything under a singular /event/ folder, and a page two
+ *  or more levels under /events/ whose name carries a month, a weekday, a year or a clock time. Party
+ *  pages under /events/ (/events/birthday-parties/children/) carry none of these and are still read. */
+export function oneEventPage(u: URL): boolean {
+  const segs = u.pathname.toLowerCase().split('/').filter(Boolean)
+  const at = (name: string) => segs.indexOf(name)
+  const e = at('event')
+  if (e >= 0 && e < segs.length - 1) return true
+  const es = at('events')
+  if (es < 0 || segs.length - es < 3) return false
+  const last = segs[segs.length - 1]
+  return /(?:^|-)(?:jan(?:uary)?|feb(?:ruary)?|march|april|june|july|august|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|20\d\d|\d{3,4})(?:-|$)/.test(last)
 }
 
 /** The same page at another location of a chain. Dec 2: started from Craft Axe Throwing's Springfield

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -176,4 +176,33 @@ test('a chain\'s other locations are not read when the owner started at their ow
   for (const p of ['/pineville/events/plan-a-custom-event/', '/pineville/birthday-parties/parties/', '/birthday-parties/', '/pineville/eat-play-party-pack/'])
     assert.equal(otherBranch(new URL(p, st), st, stKnown), false, p)
   assert.ok(otherBranch(new URL('/charlotte/birthday-parties/', st), st, stKnown))
+})
+
+test('one public event\'s own page is never read (Dec 3: Royal Scot and Hub City, 4 of 8 reads each)', () => {
+  const ev = (s: string) => oneEventPage(new URL(s, 'https://venue.example.com/'))
+  for (const p of [
+    '/event/bowling-ball-demonstrations/',
+    '/event/lansing-jack-and-jill-billiards-tournament/',
+    '/event/capitalcitymatch/',
+    '/events/hub-city-golf-club/january-ladies-clinic-fridays-900-1000-uu',
+    '/events/hub-city-golf-club/winter-junior-golf-academy-january-ages-5-7',
+    '/events/venue/trivia-night-thursdays',
+    '/events/venue/new-years-eve-2026',
+  ])
+    assert.ok(ev(p), p)
+  // Party and event pages, including ones under /events/, are still read.
+  for (const p of [
+    '/event',
+    '/event-spaces/',
+    '/events',
+    '/events/parties',
+    '/events/birthday-parties/',
+    '/events/birthday-parties/children/',
+    '/events/group-events/',
+    '/leagues-events/winter-league/',
+    '/locations/baton-rouge/private-events/holiday-parties/',
+    '/norwich-golf-news-events/christmas-parties-in-norwich-2026-city-greens-golf',
+    '/your-end-of-year-party-starts-here/',
+  ])
+    assert.equal(ev(p), false, p)
 })
