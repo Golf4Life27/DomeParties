@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -205,4 +205,21 @@ test('one public event\'s own page is never read (Dec 3: Royal Scot and Hub City
     '/your-end-of-year-party-starts-here/',
   ])
     assert.equal(ev(p), false, p)
+})
+
+test('translated copies in any language are skipped, not just the common ones (T-Shotz, Dec 4: 2 of 8 reads in Hindi)', () => {
+  for (const p of ['/hi/menu', '/hi/party-event-venue-kansas-city', '/pt-pt/party-event-venue-kansas-city', '/fr-be/party-event-venue-kansas-city', '/vi/parties', '/th/', '/id/birthday'])
+    assert.ok(otherLanguage(p, '/'), p)
+  // A copy in the start page's own language is kept, and so is anything that isn't a language part.
+  assert.equal(otherLanguage('/hi/menu', '/hi/party-event-venue-kansas-city'), false)
+  for (const p of ['/us/mo/springfield', '/menu', '/events', '/Party-Event-Venue-Kansas-City', '/pineville/birthday-parties/', '/go/parties'])
+    assert.equal(otherLanguage(p, '/'), false, p)
+})
+
+test('a blog\'s tag, category and list pages are never read (PKLD, Dec 4)', () => {
+  const pl = (s: string) => postListing(new URL(s, 'https://www.pkldmillstone.com/'))
+  for (const p of ['/newsandevents/hashtags/pickleballnearme', '/blog/tag/birthday', '/blog/category/news/', '/author/sam/', '/blog/page/2/', '/archives/2025'])
+    assert.ok(pl(p), p)
+  for (const p of ['/newsandevents', '/post/dink-the-halls-at-pkld-book-your-holiday-party-today', '/parties', '/tags', '/category', '/rates', '/team-building'])
+    assert.equal(pl(p), false, p)
 })

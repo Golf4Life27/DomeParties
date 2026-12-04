@@ -280,7 +280,10 @@ async function checkPdf(start: URL): Promise<{ url: string } | null> {
 
 /** A translated copy of the site (/pt-pt/, /nl/, /de/) holds the same prices again and would use up
  *  the page budget, so only the home page's own language is followed. Country paths like /us/ stay. */
-const LANG = /^\/(pt|nl|de|fr|es|it|ja|zh|ko|ru|pl|sv|da|fi|no|nb|tr|ar|he|cs|hu|ro|el|uk|en)(?:-[a-z]{2,4})?(?:\/|$)/i
+/** A translated copy's first path part: any two-letter language code, with an optional region (/hi/, /pt-pt/,
+ *  /fr-be/). Dec 4: T-Shotz spent 2 of 8 reads on its Hindi copies (/hi/menu), because the old list named
+ *  only 25 languages. Only the first path part counts, and a page sharing the start page's code is kept. */
+const LANG = /^\/(aa|ab|ae|af|ak|am|an|ar|as|av|ay|az|ba|be|bg|bh|bi|bm|bn|bo|br|bs|ca|ce|ch|co|cr|cs|cu|cv|cy|da|de|dv|dz|ee|el|en|eo|es|et|eu|fa|ff|fi|fj|fo|fr|fy|ga|gd|gl|gn|gu|gv|ha|he|hi|ho|hr|ht|hu|hy|hz|ia|id|ie|ig|ii|ik|io|is|it|iu|ja|jv|ka|kg|ki|kj|kk|kl|km|kn|ko|kr|ks|ku|kv|kw|ky|la|lb|lg|li|ln|lo|lt|lu|lv|mg|mh|mi|mk|ml|mn|mr|ms|mt|my|na|nb|nd|ne|ng|nl|nn|no|nr|nv|ny|oc|oj|om|or|os|pa|pi|pl|ps|pt|qu|rm|rn|ro|ru|rw|sa|sc|sd|se|sg|si|sk|sl|sm|sn|so|sq|sr|ss|st|su|sv|sw|ta|te|tg|th|ti|tk|tl|tn|to|tr|ts|tt|tw|ty|ug|uk|ur|uz|ve|vi|vo|wa|wo|xh|yi|yo|za|zh|zu)(?:-[a-z]{2,4})?(?:\/|$)/i
 export function otherLanguage(path: string, homePath: string): boolean {
   const m = LANG.exec(path)
   if (!m) return false
@@ -323,6 +326,13 @@ export function calendarArchive(u: URL): boolean {
     /\.ics$/.test(u.pathname) ||
     oneEventPage(u)
   )
+}
+
+/** A blog's tag, hashtag, category, author or numbered list page: a list of links to posts, never a party
+ *  page. Dec 4: PKLD read /newsandevents/hashtags/pickleballnearme as one of its 7 pages. */
+export function postListing(u: URL): boolean {
+  const segs = u.pathname.toLowerCase().split('/').filter(Boolean)
+  return segs.some((x, i) => i < segs.length - 1 && /^(?:tags?|hashtags?|categor(?:y|ies)|authors?|archives?)$/.test(x)) || /\/page\/\d+\/?$/.test(u.pathname)
 }
 
 /** One public event's own page, found by the shape of its address. Dec 3, across 41 demo venues: Royal
@@ -400,7 +410,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       if (!(KEYWORDS.test(l.text) || KEYWORDS.test(l.url.pathname))) continue
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
-      if (calendarArchive(l.url)) continue
+      if (calendarArchive(l.url) || postListing(l.url)) continue
       if (otherBranch(l.url, first.url, [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))])) continue
       const key = pageKey(l.url)
       if (seen.has(key)) continue
