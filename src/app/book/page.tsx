@@ -89,11 +89,18 @@ const EVENT_TYPES = [
 ] as const
 
 // Step numbers are kept as they were (0-6) because saved drafts, reminder links
-// and the step tracking all speak in these numbers. Food and add-ons now share
-// one screen (step 3), so step 4 is no longer shown on its own: the bar below
-// shows six labels and maps step 4 onto the shared screen.
-const STEPS = ['Start', 'Package', 'Date & time', 'Food & extras', 'Your details', 'Pay']
-const progressIndex = (step: number) => (step <= 3 ? step : step - 1)
+// and the step tracking all speak in these numbers.
+//
+// Food and extras (steps 3-4) are no longer part of the path to the deposit.
+// Since Sep 1, 91 of 106 families who picked a time quit before typing their
+// name, and none of the 14 who came from ads since Nov 2 got past that point.
+// So the time screen now asks for a name and phone (the party is held for a
+// person staff can call), the next screen is the terms, then the deposit, and
+// food is chosen after paying, on the event page. Each screen saves something
+// the last one didn't (time, name and phone, signed terms, payment), so the
+// booking record shows exactly which screen a family stopped on.
+const STEPS = ['Start', 'Package', 'Date & time', 'Your details', 'Pay']
+const progressIndex = (step: number) => (step <= 2 ? step : step <= 5 ? 3 : 4)
 
 function todayLocal(): string {
   const d = new Date()
@@ -252,7 +259,9 @@ export default function BookPage() {
         // and time goes straight to "Your details" with every choice kept (food
         // and extras are optional and one Back away). Checkout re-checks the time,
         // and if it was taken meanwhile sends them back to pick another.
-        setStep(!booking.packageId ? 1 : hasDate && booking.startMinutes > 0 ? 5 : 2)
+        // Without a name and phone they go back to the time screen, where the
+        // time is picked again (re-checked against the calendar) and held.
+        setStep(!booking.packageId ? 1 : hasDate && booking.startMinutes > 0 && booking.customerName ? 5 : 2)
       })
       .catch(() => {})
   }, [])
@@ -446,10 +455,32 @@ export default function BookPage() {
     [packageId, partySize],
   )
 
+  // Picking a time no longer moves on by itself: the hold box opens under the
+  // times and asks who the party is for.
   async function chooseSlot(s: Slot) {
+    setError(null)
     setStartMinutes(s.startMinutes)
     await patchDraft({ dateStr, startMinutes: s.startMinutes })
-    setStep(3)
+  }
+
+  async function holdTime() {
+    setError(null)
+    if (!name.trim()) {
+      setError('Please enter your name so we can hold this time for you.')
+      return
+    }
+    if (phone.replace(/\D/g, '').length < 10) {
+      setError('Please enter a phone number we can reach you at.')
+      return
+    }
+    setBusy(true)
+    try {
+      await patchDraft({ customerName: name.trim(), customerPhone: phone.trim() })
+      if (waiverName === '' || waiverName === name) setWaiverName(name.trim())
+      setStep(5)
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function goToCheckout() {
@@ -570,7 +601,7 @@ export default function BookPage() {
   // screen where families stopped. This bar keeps it in view from the moment a
   // time is picked. Not shown when embedded: inside an auto-sized iframe a
   // fixed bar would sit at the bottom of the frame, not the screen.
-  const showMobileBar = !embedded && !!quote && startMinutes !== null && (step === 3 || step === 4 || step === 5)
+  const showMobileBar = !embedded && !!quote && startMinutes !== null && step === 5
 
   return (
     <main className={`flex-1 ${showMobileBar ? 'pb-28 lg:pb-0' : ''}`}>
@@ -807,7 +838,9 @@ export default function BookPage() {
                         <button
                           key={s.startMinutes}
                           onClick={() => chooseSlot(s)}
-                          className="rounded-lg border border-white/15 bg-surface px-3 py-3 text-sm font-medium transition hover:border-brand hover:bg-brand-light"
+                          className={`rounded-lg border px-3 py-3 text-sm font-medium transition hover:border-brand hover:bg-brand-light ${
+                            startMinutes === s.startMinutes ? 'border-brand bg-brand-light ring-2 ring-brand' : 'border-white/15 bg-surface'
+                          }`}
                         >
                           {s.label}
                           {s.afterHours ? (
@@ -830,11 +863,61 @@ export default function BookPage() {
                   )}
                 </div>
               )}
+
+              {/* Hold box: the name and phone come with the time, so a family
+                  who stops after this still leaves someone staff can call. */}
+              {startMinutes !== null && slots.some((s) => s.startMinutes === startMinutes) && (
+                <div className="mt-6 rounded-xl border border-brand/40 bg-brand/10 p-4">
+                  <h3 className="font-semibold text-brand">
+                    Hold {formatDateLong(dateStr)} at {minutesToLabel(startMinutes)}
+                  </h3>
+                  <p className="mt-1 text-sm text-foreground/70">
+                    Who&apos;s the host? We&apos;ll only call if something comes up with your time.
+                  </p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <Label>Your name</Label>
+                      <input
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        autoComplete="name"
+                        placeholder="Jordan Smith"
+                        className="w-full rounded-lg border border-white/20 px-4 py-3 outline-none focus:border-brand"
+                      />
+                    </div>
+                    <div>
+                      <Label>Mobile phone</Label>
+                      <input
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        type="tel"
+                        autoComplete="tel"
+                        inputMode="tel"
+                        placeholder="(555) 555-5555"
+                        className="w-full rounded-lg border border-white/20 px-4 py-3 outline-none focus:border-brand"
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-4">
+                    <PrimaryButton onClick={holdTime} disabled={busy}>
+                      {busy ? 'Holding…' : 'Hold this time →'}
+                    </PrimaryButton>
+                  </div>
+                  {quote && (
+                    <p className="mt-2 text-xs text-foreground/60">
+                      Next: one quick screen, then {formatCents(dueNow)} today locks it in. Food and drinks
+                      are picked after you reserve.
+                    </p>
+                  )}
+                </div>
+              )}
               <BackButton onClick={() => setStep(1)} />
             </Section>
           )}
 
-          {/* STEP 3 — Food & extras (one screen; step 4 lands here too) */}
+          {/* STEP 3 — Food & extras. No longer on the way to the deposit (food
+              is chosen after paying, on the event page); kept so an old link
+              that lands here still works. */}
           {(step === 3 || step === 4) && (
             <Section title="Food & extras" subtitle="All optional. Lock your time first and add these now or at the venue.">
               {/* Most families who picked a time never reached Your details.
@@ -1013,7 +1096,7 @@ export default function BookPage() {
 
           {/* STEP 5 — Details + waiver */}
           {step === 5 && (
-            <Section title="Your details" subtitle="Almost there — just a few essentials.">
+            <Section title="Your details" subtitle="Last step before your deposit. Food and drinks come after you reserve.">
               <Label>Full name</Label>
               <input
                 value={name}
@@ -1095,7 +1178,7 @@ export default function BookPage() {
               </div>
 
               <div className="mt-6 flex gap-3">
-                <BackButton onClick={() => setStep(3)} inline />
+                <BackButton onClick={() => setStep(2)} inline />
                 <PrimaryButton onClick={goToCheckout} disabled={busy}>
                   {busy
                     ? 'Reserving…'

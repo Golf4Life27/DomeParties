@@ -5,7 +5,7 @@ import { availability } from '@/lib/availability'
 import { generateReference } from '@/lib/ref'
 import { getStripe, PAYMENT_METHOD_TYPES } from '@/lib/stripe'
 import { applyPercent, formatCents } from '@/lib/money'
-import { addDays, minutesToLabel, todayVenueMidnight, todayStr } from '@/lib/time'
+import { addDays, formatDateLong, minutesToLabel, todayVenueMidnight, todayStr } from '@/lib/time'
 import { debitGiftCard } from '@/lib/giftcards'
 import { redeemPromo, featuredRecoveryPromo } from '@/lib/promos'
 import { signApproval, bookingToken } from '@/lib/sign'
@@ -1384,7 +1384,7 @@ export async function addAddOnToConfirmed(bookingId: string, addOnId: string, qu
     prisma.addOn.findUniqueOrThrow({ where: { id: addOnId } }),
     prisma.setting.findUniqueOrThrow({ where: { id: 1 } }),
   ])
-  if (booking.status !== 'CONFIRMED') throw new BookingIncompleteError('Booking is not confirmed')
+  if (!depositSecured(booking)) throw new BookingIncompleteError('Booking is not confirmed')
   if (!addOn.active || addOn.unit === 'PER_30_MIN') {
     throw new BookingIncompleteError('This extra can’t be added online — give us a call!')
   }
@@ -1423,6 +1423,84 @@ export async function addAddOnToConfirmed(bookingId: string, addOnId: string, qu
   })
 
   return { added: addOn.name, delta }
+}
+
+/**
+ * A booking whose deposit is in: confirmed, or paid and waiting on a staff bay
+ * check. Both are real parties, so both can add food and extras afterwards.
+ */
+export function depositSecured(b: { status: string; depositPaid: boolean }) {
+  return b.status === 'CONFIRMED' || (b.status === 'PENDING' && b.depositPaid)
+}
+
+/**
+ * Food after the deposit. The booking flow no longer asks about food before
+ * payment (most families who picked a time quit on the screens between the time
+ * and the deposit), so the food package is chosen here, after the party is
+ * reserved. The difference it makes to the price (food, its service charge and
+ * tax, worked out by the same quote the checkout uses) lands on the balance due
+ * at the event; nothing is charged now. Online only while the kitchen still has
+ * its notice window; inside it, a call.
+ */
+export async function addFoodToBooking(bookingId: string, fnbPackageId: string) {
+  const [booking, fnb, setting] = await Promise.all([
+    prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { addOns: true } }),
+    prisma.fnbPackage.findUniqueOrThrow({ where: { id: fnbPackageId } }),
+    prisma.setting.findUniqueOrThrow({ where: { id: 1 } }),
+  ])
+  if (!depositSecured(booking)) throw new BookingIncompleteError('Booking is not confirmed')
+  if (!fnb.active) throw new BookingIncompleteError('That food package isn’t available — give us a call!')
+  if (!booking.packageId) throw new BookingIncompleteError('Give us a call and we’ll add food for you.')
+  if (booking.fnbPackageId) {
+    throw new BookingIncompleteError('Your party already has food. To change it, give us a call.')
+  }
+  const dateStr = dateStrOf(booking.date)
+  if (dateStr < addDays(todayStr(), setting.leadTimeDaysOnline)) {
+    throw new BookingIncompleteError(
+      `Your party is less than ${setting.leadTimeDaysOnline} days away, so food is added by phone. Give us a call!`,
+    )
+  }
+
+  const base = {
+    partySize: booking.partySize,
+    fnbGuests: booking.fnbGuests,
+    packageId: booking.packageId,
+    addOns: booking.addOns.map((a) => ({ addOnId: a.addOnId, quantity: a.quantity })),
+    dateStr,
+    startMinutes: booking.startMinutes,
+  }
+  const [without, withFood] = await Promise.all([
+    computeQuote({ ...base, fnbPackageId: null }),
+    computeQuote({ ...base, fnbPackageId }),
+  ])
+  const fnbDelta = withFood.fnbTotal - without.fnbTotal
+  const scDelta = withFood.serviceCharge - without.serviceCharge
+  const taxDelta = withFood.taxAmount - without.taxAmount
+  const delta = withFood.total - without.total
+
+  const updated = await prisma.booking.update({
+    where: { id: bookingId, fnbPackageId: null }, // a double tap adds food once
+    data: {
+      fnbPackageId,
+      fnbTotal: { increment: fnbDelta },
+      serviceCharge: { increment: scDelta },
+      taxAmount: { increment: taxDelta },
+      total: { increment: delta },
+      balanceDue: { increment: delta },
+      balancePaid: false, // new charges reopen the balance
+    },
+  })
+
+  await notifyStaff({
+    title: `Food added — ${updated.reference}`,
+    lines: [
+      `${updated.customerName ?? 'Guest'} added ${fnb.name} for ${updated.partySize + updated.fnbGuests} guests.`,
+      `${formatCents(delta)} added to the balance due at the event (${formatDateLong(dateStr)}).`,
+    ],
+    adminPath: `/admin/bookings/${bookingId}`,
+  }).catch((e) => console.error('food-added staff note failed', e))
+
+  return { added: fnb.name, delta }
 }
 
 /** Staff action: confirm a deposit-paid booking that was held for review. */
