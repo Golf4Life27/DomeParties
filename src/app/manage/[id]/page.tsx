@@ -3,8 +3,11 @@ import { prisma } from '@/lib/db'
 import { formatCents } from '@/lib/money'
 import { minutesToLabel, formatDateLong } from '@/lib/time'
 import UpsellList from './UpsellList'
+import FoodPicker from './FoodPicker'
 import InviteLink from './InviteLink'
 import { VENUE } from '@/lib/venue'
+import { depositSecured } from '@/lib/booking'
+import { addDays, todayStr } from '@/lib/time'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +18,8 @@ export default async function ManagePage({ params }: { params: Promise<{ id: str
     include: { package: true, fnbPackage: true, addOns: { include: { addOn: true } } },
   })
 
-  if (!booking || booking.status !== 'CONFIRMED') {
+  // Deposit-paid parties waiting on a staff bay check are real parties too.
+  if (!booking || !depositSecured(booking)) {
     return (
       <main className="flex flex-1 items-center justify-center p-10">
         <p className="text-foreground/60">We couldn&apos;t find that booking.</p>
@@ -29,7 +33,13 @@ export default async function ManagePage({ params }: { params: Promise<{ id: str
     orderBy: { sortOrder: 'asc' },
   })
 
+  const [fnbPackages, setting] = await Promise.all([
+    prisma.fnbPackage.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } }),
+    prisma.setting.findUniqueOrThrow({ where: { id: 1 } }),
+  ])
+
   const dateStr = booking.date.toISOString().slice(0, 10)
+  const foodByPhone = dateStr < addDays(todayStr(), setting.leadTimeDaysOnline)
   const onBooking = new Map(booking.addOns.map((a) => [a.addOnId, a.quantity]))
 
   return (
@@ -73,6 +83,29 @@ export default async function ManagePage({ params }: { params: Promise<{ id: str
               Pay ahead →
             </Link>
           )}
+        </div>
+
+        {/* Food: chosen after the deposit, added to the balance */}
+        <div className="mt-6" id="food">
+          <h2 className="text-xl font-bold text-brand">Food &amp; drinks</h2>
+          <p className="mt-1 text-sm text-foreground/60">
+            Pick a package and it&apos;s added to your balance — nothing to pay today.
+          </p>
+          <FoodPicker
+            bookingId={booking.id}
+            headcount={booking.partySize + booking.fnbGuests}
+            packages={fnbPackages.map((f) => ({
+              id: f.id,
+              name: f.name,
+              description: f.description,
+              price: f.price,
+              pricingType: f.pricingType,
+              dietaryNotes: f.dietaryNotes,
+            }))}
+            current={booking.fnbPackage?.name ?? null}
+            phoneCutoff={foodByPhone}
+            venuePhone={VENUE.phone}
+          />
         </div>
 
         {/* Upsells */}
