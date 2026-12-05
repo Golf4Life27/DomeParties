@@ -85,8 +85,9 @@ function pagesText(site: SitePages): string {
   return `<website>\n${pages}\n\n<links>\n${links}\n</links>\n</website>`
 }
 
-export async function draftFromSite(website: string, contactEmail: string | null): Promise<Draft> {
-  const site = await readVenueSite(website)
+export async function draftFromSite(website: string, contactEmail: string | null, address?: string | null): Promise<Draft> {
+  // A chain venue's street address keeps the reader on the owner's own city (see placeWords).
+  const site = await readVenueSite(website, { address })
   // A party or price-list PDF the venue links to is read with the pages, as an owner's upload would be.
   const pdfs: Anthropic.ContentBlockParam[] = site.pdfs.map((f) => ({
     type: 'document',

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing, placeWords } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -222,4 +222,24 @@ test('a blog\'s tag, category and list pages are never read (PKLD, Dec 4)', () =
     assert.ok(pl(p), p)
   for (const p of ['/newsandevents', '/post/dink-the-halls-at-pkld-book-your-holiday-party-today', '/parties', '/tags', '/category', '/rates', '/team-building'])
     assert.equal(pl(p), false, p)
+})
+
+test('a chain\'s other cities are skipped by the city on file, even from a chain-wide start page (Craft Axe, Dec 5: 3 of 8 reads)', () => {
+  assert.deepEqual(placeWords('431 S Jefferson Ave, Suite 132A, Springfield, MO 65806'), ['springfield'])
+  assert.deepEqual(placeWords('100 Main St, Kansas City, MO 64108'), ['kansas-city'])
+  assert.deepEqual(placeWords(''), [])
+  const place = placeWords('431 S Jefferson Ave, Suite 132A, Springfield, MO 65806')
+  const u = (p: string) => new URL(p, 'https://craftaxethrowing.com/')
+  const start = u('/pricing')
+  const known = [start, u('/parties-and-events'), u('/us/mo/springfield/parties-and-events'), u('/us/nc/graham/parties-and-events')]
+  for (const p of ['/us/nc/graham/parties-and-events', '/us/ne/omaha/parties-and-events', '/us/sc/columbia/parties-and-events'])
+    assert.ok(otherBranch(u(p), start, known, place), p)
+  for (const p of ['/us/mo/springfield/parties-and-events', '/us/mo/springfield/faq', '/parties-and-events', '/birthday-club'])
+    assert.equal(otherBranch(u(p), start, known, place), false, p)
+  // Without an address nothing changes: no city is closer than another from a chain-wide page.
+  assert.equal(otherBranch(u('/us/ne/omaha/parties-and-events'), start, known), false)
+  // A one-venue site whose sections don't carry the city reads as before.
+  const st = new URL('https://www.sparetimeentertainment.com/pineville/birthday-parties/')
+  const stKnown = [st, new URL('https://www.sparetimeentertainment.com/pineville/events/')]
+  assert.equal(otherBranch(new URL('https://www.sparetimeentertainment.com/birthday-parties/'), st, stKnown, placeWords('10600 Centrum Pkwy, Pineville, NC 28134')), false)
 })

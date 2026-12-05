@@ -357,7 +357,7 @@ export function oneEventPage(u: URL): boolean {
  *  chain's all-locations page, and Springfield's own FAQ was never read, so a Springfield demo was built
  *  partly from other cities' prices. A link is another location's copy when a page we already know has
  *  the same last part and the same depth, and that known page sits closer to where the owner started. */
-export function otherBranch(link: URL, start: URL, known: URL[]): boolean {
+export function otherBranch(link: URL, start: URL, known: URL[], place: string[] = []): boolean {
   const segs = (u: URL) => u.pathname.toLowerCase().split('/').filter(Boolean)
   const shared = (a: string[], b: string[]) => {
     let i = 0
@@ -366,12 +366,35 @@ export function otherBranch(link: URL, start: URL, known: URL[]): boolean {
   }
   const l = segs(link)
   if (l.length < 2) return false
+  // The owner's own city in the address is never another location.
+  if (place.length && atPlace(l, place)) return false
   const s = segs(start)
   const near = shared(l, s)
   return known.some((k) => {
     const ks = segs(k)
-    return ks.length === l.length && ks[ks.length - 1] === l[l.length - 1] && ks.join('/') !== l.join('/') && shared(ks, s) > near
+    return ks.length === l.length && ks[ks.length - 1] === l[l.length - 1] && ks.join('/') !== l.join('/') && (shared(ks, s) > near || (place.length > 0 && atPlace(ks, place)))
   })
+}
+
+/** The place names in a venue's street address, written the way a web address writes them: the parts
+ *  with no numbers, 3 letters or more ("431 S Jefferson Ave, Suite 132A, Springfield, MO 65806" gives
+ *  "springfield"). Dec 5: the Craft Axe demo starts on the chain-wide /pricing page, which names no
+ *  city, so the Dec 2 rule had nothing to go on and 3 of 8 reads went to Graham, Omaha and Columbia.
+ *  With the city on file, Springfield's own pages count as the owner's and the other cities' copies
+ *  are skipped. */
+export function placeWords(address: string | null | undefined): string[] {
+  if (!address) return []
+  const out = new Set<string>()
+  for (const part of address.split(',').slice(1)) {
+    const words = part.trim().split(/\s+/).filter((w) => !/\d/.test(w) && !/^(?:suite|ste|unit|apt|floor|fl|bldg|building|usa|united|states)\.?$/i.test(w))
+    const slug = words.join('-').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z-]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '')
+    if (slug.length >= 3) out.add(slug)
+  }
+  return [...out]
+}
+
+function atPlace(segs: string[], place: string[]): boolean {
+  return segs.some((x) => place.some((w) => x === w || x.startsWith(`${w}-`) || x.endsWith(`-${w}`) || x.includes(`-${w}-`)))
 }
 
 /** One key per page: www and bare host, letter case, a trailing slash and tracking or gallery
@@ -384,8 +407,9 @@ export function pageKey(u: URL): string {
   return `${bare(u.hostname)}${u.pathname.replace(/\/+$/, '').toLowerCase() || '/'}${rest ? `?${rest}` : ''}`
 }
 
-export async function readVenueSite(input: string, opts: { maxPages?: number; extraPages?: string[] } = {}): Promise<SitePages> {
+export async function readVenueSite(input: string, opts: { maxPages?: number; extraPages?: string[]; address?: string | null } = {}): Promise<SitePages> {
   const maxPages = opts.maxPages ?? MAX_PAGES
+  const place = placeWords(opts.address)
   const home = normaliseUrl(input)
   const tryPage = (u: URL) =>
     fetchFirstPage(u).catch((e: unknown) => {
@@ -411,7 +435,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
       if (calendarArchive(l.url) || postListing(l.url)) continue
-      if (otherBranch(l.url, first.url, [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))])) continue
+      if (otherBranch(l.url, first.url, [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))], place)) continue
       const key = pageKey(l.url)
       if (seen.has(key)) continue
       const score = linkScore(l.text, l.url.pathname)
@@ -439,7 +463,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
     // A link queued before its own location's copy was found is dropped once that copy is known.
     for (let i = queue.length - 1; i >= 0; i--) {
       const others = [first.url, ...queue.filter((_, j) => j !== i).map((q) => q.url), ...pages.map((x) => new URL(x.url))]
-      if (queue[i].score < 100 && otherBranch(queue[i].url, first.url, others)) queue.splice(i, 1)
+      if (queue[i].score < 100 && otherBranch(queue[i].url, first.url, others, place)) queue.splice(i, 1)
     }
     const batch = queue.splice(0, Math.min(BATCH, maxPages - pages.length))
     // Nov 19: party pages filled all 8 reads and the venue's own pricing page was never opened, on
