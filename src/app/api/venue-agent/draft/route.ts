@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { draftFromPasted, draftFromSite, MAX_PASTED_CHARS, PastedError } from '@/lib/venue-agent/draft'
 import { SiteError } from '@/lib/venue-agent/read-site'
 import { clientIp, isPreview, overLimit, venueProductOn } from '@/lib/venue-agent/gate'
+import { isOurSide, OUR_SIDE_MESSAGE } from '@/lib/venue-agent/errors'
 
 // POST /api/venue-agent/draft — step one of setup. The owner gives only a
 // website address; this reads the site and drafts the whole setup for them.
@@ -12,7 +13,7 @@ export const maxDuration = 120
 
 export async function POST(req: NextRequest) {
   if (!venueProductOn()) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  if (overLimit(`draft:${clientIp(req.headers)}`, 5, 60 * 60_000)) {
+  if (overLimit(`draft:${clientIp(req.headers)}`, isPreview() ? 40 : 5, 60 * 60_000)) {
     return NextResponse.json({ error: 'That’s a few setups in a row. Try again in an hour.' }, { status: 429 })
   }
   const body = z
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
     if (e instanceof SiteError) return NextResponse.json({ error: e.message, canPaste: true }, { status: 422 })
     if (e instanceof PastedError) return NextResponse.json({ error: e.message }, { status: 400 })
     console.error('[venue-agent] draft failed', e)
+    if (isOurSide(e)) return NextResponse.json({ error: OUR_SIDE_MESSAGE, canPaste: false }, { status: 503 })
     const tip = pasted ? 'Try pasting just your parties, prices and hours.' : 'Try the page that lists your parties, or paste it instead.'
     return NextResponse.json({ error: `We couldn’t draft a setup from that. ${tip}`, canPaste: !pasted }, { status: 502 })
   }

@@ -78,14 +78,14 @@ async function fetchFirstPage(start: URL): Promise<{ url: URL; html: string } | 
   return fetchPage(start, true)
 }
 
-async function fetchPage(start: URL, strict = false): Promise<{ url: URL; html: string } | null> {
+async function fetchPage(start: URL, strict = false, timeoutMs = 8000): Promise<{ url: URL; html: string } | null> {
   let url = start
   for (let hop = 0; hop < 4; hop++) {
     await assertPublic(url)
     const res = await fetch(url, {
       redirect: 'manual',
       headers: { 'user-agent': READER_USER_AGENT, accept: 'text/html' },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location')
@@ -102,6 +102,8 @@ async function fetchPage(start: URL, strict = false): Promise<{ url: URL; html: 
     if (strict && [401, 403, 429, 503].includes(res.status)) {
       throw new SiteError(`${start.hostname}'s security settings won't let us read it. Paste your party page or upload a PDF of it instead.`)
     }
+    // A page the site was too busy to send (often after three asked at once) is worth one more try.
+    if ([403, 429, 503].includes(res.status)) throw new Error(`busy ${res.status}`)
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('html')) return null
     const reader = res.body?.getReader()
     if (!reader) return null
@@ -142,8 +144,8 @@ export function cfDecode(hex: string): string | null {
 
 function unhideEmails(html: string): string {
   return html
-    .replace(/<(a|span)\b[^>]*data-cfemail=["']([0-9a-f]+)["'][^>]*>[\s\S]*?<\/\1>/gi, (m, _t, hex) => cfDecode(hex) ?? m)
-    .replace(/href=["'][^"']*\/cdn-cgi\/l\/email-protection#([0-9a-f]+)["']/gi, (m, hex) => {
+    .replace(/<(a|span)\b[^>]*data-cfemail=["']?([0-9a-f]+)["']?[^>]*>[\s\S]*?<\/\1>/gi, (m, _t, hex) => cfDecode(hex) ?? m)
+    .replace(/href=["']?[^"'\s>]*\/cdn-cgi\/l\/email-protection#([0-9a-f]+)["']?/gi, (m, hex) => {
       const e = cfDecode(hex)
       return e ? `href="mailto:${e}"` : m
     })
@@ -165,11 +167,13 @@ export function htmlToText(html: string): string {
 
 export function linksIn(html: string, base: URL): { url: URL; text: string }[] {
   const out: { url: URL; text: string }[] = []
-  for (const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+  // Nov 29: Castle Fun Center's site is minified with unquoted attributes (href=https://…), so no
+  // link on its home page matched and the packages page was never found. Both forms count.
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:["']([^"'#]+)["']|([^\s"'<>#`=]+)(?=[\s>]))[^>]*>([\s\S]*?)<\/a>/gi)) {
     try {
-      const url = new URL(decode(m[1]), base)
+      const url = new URL(decode(m[1] ?? m[2]), base)
       url.hash = ''
-      out.push({ url, text: htmlToText(m[2]).slice(0, 80) })
+      out.push({ url, text: htmlToText(m[3]).slice(0, 80) })
     } catch {
       /* not a link we can follow */
     }
@@ -201,9 +205,9 @@ const NOT_BOOKING = /(^|\.)(googletagmanager\.com|google\.com|doubleclick\.net|y
 /** Hosts of off-site iframes and of links to known booking tools. */
 export function bookingHostsIn(html: string, base: URL): string[] {
   const hosts = new Set<string>()
-  for (const m of html.matchAll(/<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+  for (const m of html.matchAll(/<iframe\b[^>]*?\bsrc\s*=\s*(?:["']([^"']+)["']|([^\s"'<>`=]+)(?=[\s>]))/gi)) {
     try {
-      const u = new URL(decode(m[1]), base)
+      const u = new URL(decode(m[1] ?? m[2]), base)
       if (bare(u.hostname) !== bare(base.hostname) && !NOT_BOOKING.test(u.hostname)) hosts.add(u.hostname)
     } catch {
       /* not a usable address */
@@ -276,12 +280,20 @@ async function checkPdf(start: URL): Promise<{ url: string } | null> {
 
 /** A translated copy of the site (/pt-pt/, /nl/, /de/) holds the same prices again and would use up
  *  the page budget, so only the home page's own language is followed. Country paths like /us/ stay. */
-const LANG = /^\/(pt|nl|de|fr|es|it|ja|zh|ko|ru|pl|sv|da|fi|no|nb|tr|ar|he|cs|hu|ro|el|uk|en)(?:-[a-z]{2,4})?(?:\/|$)/i
+/** A translated copy's first path part: any two-letter language code, with an optional region (/hi/, /pt-pt/,
+ *  /fr-be/). Dec 4: T-Shotz spent 2 of 8 reads on its Hindi copies (/hi/menu), because the old list named
+ *  only 25 languages. Only the first path part counts, and a page sharing the start page's code is kept. */
+const LANG = /^\/(aa|ab|ae|af|ak|am|an|ar|as|av|ay|az|ba|be|bg|bh|bi|bm|bn|bo|br|bs|ca|ce|ch|co|cr|cs|cu|cv|cy|da|de|dv|dz|ee|el|en|eo|es|et|eu|fa|ff|fi|fj|fo|fr|fy|ga|gd|gl|gn|gu|gv|ha|he|hi|ho|hr|ht|hu|hy|hz|ia|id|ie|ig|ii|ik|io|is|it|iu|ja|jv|ka|kg|ki|kj|kk|kl|km|kn|ko|kr|ks|ku|kv|kw|ky|la|lb|lg|li|ln|lo|lt|lu|lv|mg|mh|mi|mk|ml|mn|mr|ms|mt|my|na|nb|nd|ne|ng|nl|nn|no|nr|nv|ny|oc|oj|om|or|os|pa|pi|pl|ps|pt|qu|rm|rn|ro|ru|rw|sa|sc|sd|se|sg|si|sk|sl|sm|sn|so|sq|sr|ss|st|su|sv|sw|ta|te|tg|th|ti|tk|tl|tn|to|tr|ts|tt|tw|ty|ug|uk|ur|uz|ve|vi|vo|wa|wo|xh|yi|yo|za|zh|zu)(?:-[a-z]{2,4})?(?:\/|$)/i
 export function otherLanguage(path: string, homePath: string): boolean {
   const m = LANG.exec(path)
   if (!m) return false
   const h = LANG.exec(homePath)
   return !h || h[1].toLowerCase() !== m[1].toLowerCase()
+}
+
+/** True when a page's text shows a price ("$349", "£25.00", "29.99 €"). */
+export function hasPriceText(text: string): boolean {
+  return /[$£€]\s?\d|\d(?:[.,]\d{2})?\s?(?:€|(?:EUR|USD|GBP|AUD)\b)/.test(text)
 }
 
 /** A link scoring this high is a party page, whose own links are followed. */
@@ -299,11 +311,105 @@ export function linkScore(text: string, path: string): number {
   if (/bowl|banquet|hall|rental/.test(s)) n += 3
   if (/hour|faq|book|reserv|menu|food|lane|bay|simulator|room/.test(s)) n += 1
   if (/league|teams?\b(?! ?build)|member|career|job|employ|blog|news|waiver|privacy|terms|login|account|gift ?card|cart/.test(s)) n -= 4
+  // An events calendar lists one-off public events, not party packages: never a party page.
+  if (/calendar/.test(s)) n -= 6
   return n
 }
 
-export async function readVenueSite(input: string, opts: { maxPages?: number; extraPages?: string[] } = {}): Promise<SitePages> {
+/** Dated calendar pages: one event's own page, a month, week, day or year view, or a dated
+ *  archive. Nov 29: Birdie Boyz spent 4 of 8 reads on its Halloween event pages and its 2026 and
+ *  October calendars. A one-off event is not a party package, so these are never read. */
+export function calendarArchive(u: URL): boolean {
+  const s = `${u.pathname}${u.search}`.toLowerCase()
+  return (
+    /event-?detail|events?-?by-?(year|month|day|week)|(month|week|day|year)-?calendar|\/calendar\/|\/(19|20)\d\d\/\d{1,2}(\/|$)|[?&](month|year|date|day|week|ical|tribe-bar-date)=/.test(s) ||
+    /\.ics$/.test(u.pathname) ||
+    oneEventPage(u)
+  )
+}
+
+/** A blog's tag, hashtag, category, author or numbered list page: a list of links to posts, never a party
+ *  page. Dec 4: PKLD read /newsandevents/hashtags/pickleballnearme as one of its 7 pages. */
+export function postListing(u: URL): boolean {
+  const segs = u.pathname.toLowerCase().split('/').filter(Boolean)
+  return segs.some((x, i) => i < segs.length - 1 && /^(?:tags?|hashtags?|categor(?:y|ies)|authors?|archives?)$/.test(x)) || /\/page\/\d+\/?$/.test(u.pathname)
+}
+
+/** One public event's own page, found by the shape of its address. Dec 3, across 41 demo venues: Royal
+ *  Scot spent 4 of 8 reads on single events under /event/ (a billiards tournament, a ball demo) and Hub
+ *  City 4 of 8 on dated clinics under /events/<venue>/ ("january-ladies-clinic-fridays-900-1000"). A
+ *  one-off event is not a party package. Caught: anything under a singular /event/ folder, and a page two
+ *  or more levels under /events/ whose name carries a month, a weekday, a year or a clock time. Party
+ *  pages under /events/ (/events/birthday-parties/children/) carry none of these and are still read. */
+export function oneEventPage(u: URL): boolean {
+  const segs = u.pathname.toLowerCase().split('/').filter(Boolean)
+  const at = (name: string) => segs.indexOf(name)
+  const e = at('event')
+  if (e >= 0 && e < segs.length - 1) return true
+  const es = at('events')
+  if (es < 0 || segs.length - es < 3) return false
+  const last = segs[segs.length - 1]
+  return /(?:^|-)(?:jan(?:uary)?|feb(?:ruary)?|march|april|june|july|august|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|20\d\d|\d{3,4})(?:-|$)/.test(last)
+}
+
+/** The same page at another location of a chain. Dec 2: started from Craft Axe Throwing's Springfield
+ *  page, 4 of 8 reads went to the Graham, Omaha, Columbia and Fort Mill party pages, linked from the
+ *  chain's all-locations page, and Springfield's own FAQ was never read, so a Springfield demo was built
+ *  partly from other cities' prices. A link is another location's copy when a page we already know has
+ *  the same last part and the same depth, and that known page sits closer to where the owner started. */
+export function otherBranch(link: URL, start: URL, known: URL[], place: string[] = []): boolean {
+  const segs = (u: URL) => u.pathname.toLowerCase().split('/').filter(Boolean)
+  const shared = (a: string[], b: string[]) => {
+    let i = 0
+    while (i < a.length && i < b.length && a[i] === b[i]) i++
+    return i
+  }
+  const l = segs(link)
+  if (l.length < 2) return false
+  // The owner's own city in the address is never another location.
+  if (place.length && atPlace(l, place)) return false
+  const s = segs(start)
+  const near = shared(l, s)
+  return known.some((k) => {
+    const ks = segs(k)
+    return ks.length === l.length && ks[ks.length - 1] === l[l.length - 1] && ks.join('/') !== l.join('/') && (shared(ks, s) > near || (place.length > 0 && atPlace(ks, place)))
+  })
+}
+
+/** The place names in a venue's street address, written the way a web address writes them: the parts
+ *  with no numbers, 3 letters or more ("431 S Jefferson Ave, Suite 132A, Springfield, MO 65806" gives
+ *  "springfield"). Dec 5: the Craft Axe demo starts on the chain-wide /pricing page, which names no
+ *  city, so the Dec 2 rule had nothing to go on and 3 of 8 reads went to Graham, Omaha and Columbia.
+ *  With the city on file, Springfield's own pages count as the owner's and the other cities' copies
+ *  are skipped. */
+export function placeWords(address: string | null | undefined): string[] {
+  if (!address) return []
+  const out = new Set<string>()
+  for (const part of address.split(',').slice(1)) {
+    const words = part.trim().split(/\s+/).filter((w) => !/\d/.test(w) && !/^(?:suite|ste|unit|apt|floor|fl|bldg|building|usa|united|states)\.?$/i.test(w))
+    const slug = words.join('-').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z-]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '')
+    if (slug.length >= 3) out.add(slug)
+  }
+  return [...out]
+}
+
+function atPlace(segs: string[], place: string[]): boolean {
+  return segs.some((x) => place.some((w) => x === w || x.startsWith(`${w}-`) || x.endsWith(`-${w}`) || x.includes(`-${w}-`)))
+}
+
+/** One key per page: www and bare host, letter case, a trailing slash and tracking or gallery
+ *  parameters don't make a new page. Nov 29: Triad Lanes spent 2 of 8 reads on www copies of
+ *  pages already read, and Exeter 4 of 8 on "View fullsize" photo links (?itemId=) of its lanes page. */
+export function pageKey(u: URL): string {
+  const q = new URLSearchParams(u.search)
+  for (const k of [...q.keys()]) if (/^(itemid|utm_\w+|fbclid|gclid|mc_\w+|_ga|ref)$/i.test(k)) q.delete(k)
+  const rest = q.toString()
+  return `${bare(u.hostname)}${u.pathname.replace(/\/+$/, '').toLowerCase() || '/'}${rest ? `?${rest}` : ''}`
+}
+
+export async function readVenueSite(input: string, opts: { maxPages?: number; extraPages?: string[]; address?: string | null } = {}): Promise<SitePages> {
   const maxPages = opts.maxPages ?? MAX_PAGES
+  const place = placeWords(opts.address)
   const home = normaliseUrl(input)
   const tryPage = (u: URL) =>
     fetchFirstPage(u).catch((e: unknown) => {
@@ -319,7 +425,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   const allLinks = linksIn(first.html, first.url)
   const bookingHosts = new Set(bookingHostsIn(first.html, first.url))
   const pdfLinks = rankedPdfLinksIn(first.html, first.url)
-  const seen = new Set([first.url.toString()])
+  const seen = new Set([pageKey(first.url)])
   const queue: { url: URL; score: number; order: number }[] = []
   let order = 0
   const enqueue = (html: string, base: URL) => {
@@ -328,10 +434,12 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       if (!(KEYWORDS.test(l.text) || KEYWORDS.test(l.url.pathname))) continue
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
-      const key = l.url.toString()
+      if (calendarArchive(l.url) || postListing(l.url)) continue
+      if (otherBranch(l.url, first.url, [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))], place)) continue
+      const key = pageKey(l.url)
       if (seen.has(key)) continue
       const score = linkScore(l.text, l.url.pathname)
-      const had = queue.find((q) => q.url.toString() === key)
+      const had = queue.find((q) => pageKey(q.url) === key)
       if (had) had.score = Math.max(had.score, score)
       else queue.push({ url: l.url, score, order: order++ })
     }
@@ -341,16 +449,22 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   for (const e of opts.extraPages ?? []) {
     try {
       const u = normaliseUrl(e)
-      if (!sameSite(u.hostname, first.url.hostname) || seen.has(u.toString())) continue
+      if (!sameSite(u.hostname, first.url.hostname) || seen.has(pageKey(u))) continue
       queue.push({ url: u, score: 100, order: order++ })
     } catch {
       /* not an address */
     }
   }
   let pricePageTaken = false
+  const failed: { url: URL; score: number; order: number }[] = []
   while (pages.length < maxPages && queue.length) {
     // Best first; ties keep the order the site lists them in.
     queue.sort((a, b) => b.score - a.score || a.order - b.order)
+    // A link queued before its own location's copy was found is dropped once that copy is known.
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const others = [first.url, ...queue.filter((_, j) => j !== i).map((q) => q.url), ...pages.map((x) => new URL(x.url))]
+      if (queue[i].score < 100 && otherBranch(queue[i].url, first.url, others, place)) queue.splice(i, 1)
+    }
     const batch = queue.splice(0, Math.min(BATCH, maxPages - pages.length))
     // Nov 19: party pages filled all 8 reads and the venue's own pricing page was never opened, on
     // 2 of 10 venues. The best-scored pricing page always gets one of the first reads.
@@ -366,17 +480,48 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
         }
       }
     }
-    for (const c of batch) seen.add(c.url.toString())
-    const got = await Promise.all(batch.map((c) => fetchPage(c.url).catch(() => null)))
+    for (const c of batch) seen.add(pageKey(c.url))
+    const got = await Promise.all(
+      batch.map((c) =>
+        fetchPage(c.url).catch(() => {
+          failed.push(c)
+          return null
+        }),
+      ),
+    )
     got.forEach((page, i) => {
-      if (!page || pages.length >= maxPages || pages.some((x) => x.url === page.url.toString())) return
-      pages.push({ url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
+      if (!page || pages.length >= maxPages) return
+      const text = htmlToText(page.html).slice(0, 12000)
+      // A redirect or a second address for a page already read, or the same page under another name.
+      if (pages.some((x) => pageKey(new URL(x.url)) === pageKey(page.url) || x.text === text)) return
+      seen.add(pageKey(page.url))
+      pages.push({ url: page.url.toString(), text })
       for (const h of bookingHostsIn(page.html, page.url)) bookingHosts.add(h)
       for (const r of rankedPdfLinksIn(page.html, page.url)) if (!pdfLinks.some((x) => x.url.toString() === r.url.toString())) pdfLinks.push(r)
       // A party page often links each package from its own page: follow those too.
       if (batch[i].score >= PARTY_PAGE) enqueue(page.html, page.url)
     })
   }
+  // Nov 27: Castle Fun Center's packages page lists "starting at $349", but only its home page was
+  // read (twice), so the chat told guests prices aren't online. When no page read shows a price, the
+  // best party, package and pricing pages that failed or timed out get one more try, one at a time
+  // and with longer to answer, before the setup gives up on prices.
+  if (!pages.some((p) => hasPriceText(p.text))) {
+    const retry = failed
+      .filter((f) => f.score > 0 && !pages.some((p) => pageKey(new URL(p.url)) === pageKey(f.url)))
+      .sort((a, b) => b.score - a.score || a.order - b.order)
+      .slice(0, 3)
+    for (const c of retry) {
+      const page = await fetchPage(c.url, false, 15000).catch(() => null)
+      if (!page || pages.some((x) => pageKey(new URL(x.url)) === pageKey(page.url))) continue
+      if (pages.length >= maxPages) pages.splice(pages.length - 1, 1, { url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
+      else pages.push({ url: page.url.toString(), text: htmlToText(page.html).slice(0, 12000) })
+      for (const h of bookingHostsIn(page.html, page.url)) bookingHosts.add(h)
+      if (hasPriceText(htmlToText(page.html))) break
+    }
+  }
+  // One line per setup so a missed page can be traced in the logs: counts and page paths only.
+  console.info(`venue-reader ${first.url.hostname}: read ${pages.length} [${pages.map((p) => new URL(p.url).pathname).join(' ')}], failed ${failed.length} [${failed.map((f) => f.url.pathname).join(' ')}], left ${queue.length}, prices seen ${pages.some((p) => hasPriceText(p.text))}`)
   // Best first across every page read; a menu or anything scored below zero is never read.
   pdfLinks.sort((a, b) => b.score - a.score)
   const pdfs: { url: string }[] = []
