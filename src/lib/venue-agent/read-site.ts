@@ -441,6 +441,22 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   const maxPages = opts.maxPages ?? MAX_PAGES
   const place = placeWords(opts.address)
   const locationCopies = new Set<string>()
+  // The folder each skipped copy sits in is one location's own section (/us/nc/graham for
+  // /us/nc/graham/parties-and-events), so that location's home page and other pages are skipped too.
+  // Dec 6: with copies skipped, Craft Axe still read the Graham and Omaha home pages.
+  const locationRoots = new Set<string>()
+  const skipCopy = (u: URL) => {
+    locationCopies.add(pageKey(u))
+    const segs = u.pathname.toLowerCase().split('/').filter(Boolean)
+    const root = `/${segs.slice(0, -1).join('/')}`
+    const startPath = (first?.url ?? home).pathname.toLowerCase().replace(/\/+$/, '')
+    // Never the section the owner started in.
+    if (startPath !== root && !startPath.startsWith(`${root}/`)) locationRoots.add(root)
+  }
+  const inLocation = (u: URL) => {
+    const p = u.pathname.toLowerCase().replace(/\/+$/, '')
+    return [...locationRoots].some((r) => p === r || p.startsWith(`${r}/`))
+  }
   const home = normaliseUrl(input)
   const tryPage = (u: URL) =>
     fetchFirstPage(u).catch((e: unknown) => {
@@ -470,7 +486,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       const knownNow = [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))]
       if (otherBranch(l.url, first.url, knownNow, place)) continue
       if (unanchoredCopy(l.url, first.url, [...knownNow, ...onPage.map((x) => x.url)], place)) {
-        locationCopies.add(pageKey(l.url))
+        skipCopy(l.url)
         continue
       }
       const key = pageKey(l.url)
@@ -502,6 +518,12 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       const others = [first.url, ...queue.filter((_, j) => j !== i).map((q) => q.url), ...pages.map((x) => new URL(x.url))]
       if (queue[i].score < 100 && otherBranch(queue[i].url, first.url, others, place)) queue.splice(i, 1)
       else if (queue[i].score < 100 && unanchoredCopy(queue[i].url, first.url, others, place)) {
+        skipCopy(queue[i].url)
+        queue.splice(i, 1)
+      }
+    }
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].score < 100 && inLocation(queue[i].url)) {
         locationCopies.add(pageKey(queue[i].url))
         queue.splice(i, 1)
       }
