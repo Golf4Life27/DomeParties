@@ -84,7 +84,8 @@ export async function GET(req: NextRequest) {
       const given = req.nextUrl.searchParams.getAll('site').map((x) => x.split('|')).find((x) => x[0] === slug)?.[1]
       const website = venue.website ?? given
       if (!website) return { slug, error: 'No website' }
-      const site = await readVenueSite(website, { ...opts, address: opts.address ?? venue.address }).catch((e: unknown) => ({ error: String(e) }))
+      // &address=none: as a self-serve signup, with no address on file.
+      const site = await readVenueSite(website, { ...opts, address: opts.address === 'none' ? null : (opts.address ?? venue.address) }).catch((e: unknown) => ({ error: String(e) }))
       if ('error' in site) return { slug, error: site.error }
       const findings = checkPrices(venue, site.pages.map((p) => p.text))
       return {

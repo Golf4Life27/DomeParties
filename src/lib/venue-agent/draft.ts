@@ -114,6 +114,13 @@ export async function draftFromSite(website: string, contactEmail: string | null
   d.profile = markGuesses(d.profile, site.pages.map((p) => p.text), d.unsure)
   const line = guessesLine(d.profile)
   if (line) d.unsure = [line, ...d.unsure].slice(0, 30)
+  // A chain's page that covers every location: other cities' copies were skipped, so ask which is theirs.
+  if (site.locationCopies > 0) {
+    d.unsure = [
+      'Your website lists more than one location, and the page you gave covers all of them, so we only read the pages for every location. Give us the web page for your own location to add its prices.',
+      ...d.unsure,
+    ].slice(0, 30)
+  }
   if (!hasAnyPrice(d.profile) && site.bookingHosts.length > 0) {
     throw new SiteError(
       `We couldn’t see any prices on ${site.home.hostname}; they may load inside your booking system (${site.bookingHosts[0]}). Paste your party page or price list, or upload a PDF of it, so the chat can quote exact totals.`,

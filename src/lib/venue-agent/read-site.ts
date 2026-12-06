@@ -194,6 +194,8 @@ export type SitePages = {
   bookingHosts: string[]
   /** Party or price-list PDFs the venue links to from its own pages, read along with the pages. */
   pdfs: { url: string }[]
+  /** Pages skipped as one location's copy of a chain page, when no city was known (see unanchoredCopy). */
+  locationCopies: number
 }
 
 /** Booking and ticketing tools venues commonly embed or link to for parties and groups. */
@@ -376,6 +378,34 @@ export function otherBranch(link: URL, start: URL, known: URL[], place: string[]
   })
 }
 
+/** The same page at several locations of a chain, when nothing says which location is the owner's.
+ *  Dec 6: an owner who signs up on their own gives no address, and a chain's best price page
+ *  (Craft Axe's /pricing) names no city, so the reader read 3 cities' party pages picked by link
+ *  order and the demo could quote a stranger's prices. A chain-wide page reads no better from a
+ *  contact page either: the chain's contact page lists every city too. So when no city is known,
+ *  a page that has 2 or more copies at the same depth under other folders, none of them closer to
+ *  where the owner started, is skipped as one location's copy, and the owner is asked which
+ *  location is theirs. */
+export function unanchoredCopy(link: URL, start: URL, known: URL[], place: string[] = []): boolean {
+  if (place.length) return false
+  const segs = (u: URL) => u.pathname.toLowerCase().split('/').filter(Boolean)
+  const shared = (a: string[], b: string[]) => {
+    let i = 0
+    while (i < a.length && i < b.length && a[i] === b[i]) i++
+    return i
+  }
+  const l = segs(link)
+  if (l.length < 2) return false
+  const s = segs(start)
+  const near = shared(l, s)
+  const copies = new Set<string>()
+  for (const k of known) {
+    const ks = segs(k)
+    if (ks.length === l.length && ks[ks.length - 1] === l[l.length - 1] && ks.join('/') !== l.join('/') && shared(ks, s) === near) copies.add(ks.join('/'))
+  }
+  return copies.size >= 2
+}
+
 /** The place names in a venue's street address, written the way a web address writes them: the parts
  *  with no numbers, 3 letters or more ("431 S Jefferson Ave, Suite 132A, Springfield, MO 65806" gives
  *  "springfield"). Dec 5: the Craft Axe demo starts on the chain-wide /pricing page, which names no
@@ -410,6 +440,7 @@ export function pageKey(u: URL): string {
 export async function readVenueSite(input: string, opts: { maxPages?: number; extraPages?: string[]; address?: string | null } = {}): Promise<SitePages> {
   const maxPages = opts.maxPages ?? MAX_PAGES
   const place = placeWords(opts.address)
+  const locationCopies = new Set<string>()
   const home = normaliseUrl(input)
   const tryPage = (u: URL) =>
     fetchFirstPage(u).catch((e: unknown) => {
@@ -429,13 +460,19 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   const queue: { url: URL; score: number; order: number }[] = []
   let order = 0
   const enqueue = (html: string, base: URL) => {
-    for (const l of linksIn(html, base)) {
+    const onPage = linksIn(html, base)
+    for (const l of onPage) {
       if (bare(l.url.hostname) !== bare(first.url.hostname)) continue
       if (!(KEYWORDS.test(l.text) || KEYWORDS.test(l.url.pathname))) continue
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
       if (calendarArchive(l.url) || postListing(l.url)) continue
-      if (otherBranch(l.url, first.url, [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))], place)) continue
+      const knownNow = [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))]
+      if (otherBranch(l.url, first.url, knownNow, place)) continue
+      if (unanchoredCopy(l.url, first.url, [...knownNow, ...onPage.map((x) => x.url)], place)) {
+        locationCopies.add(pageKey(l.url))
+        continue
+      }
       const key = pageKey(l.url)
       if (seen.has(key)) continue
       const score = linkScore(l.text, l.url.pathname)
@@ -464,6 +501,10 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
     for (let i = queue.length - 1; i >= 0; i--) {
       const others = [first.url, ...queue.filter((_, j) => j !== i).map((q) => q.url), ...pages.map((x) => new URL(x.url))]
       if (queue[i].score < 100 && otherBranch(queue[i].url, first.url, others, place)) queue.splice(i, 1)
+      else if (queue[i].score < 100 && unanchoredCopy(queue[i].url, first.url, others, place)) {
+        locationCopies.add(pageKey(queue[i].url))
+        queue.splice(i, 1)
+      }
     }
     const batch = queue.splice(0, Math.min(BATCH, maxPages - pages.length))
     // Nov 19: party pages filled all 8 reads and the venue's own pricing page was never opened, on
@@ -521,7 +562,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
     }
   }
   // One line per setup so a missed page can be traced in the logs: counts and page paths only.
-  console.info(`venue-reader ${first.url.hostname}: read ${pages.length} [${pages.map((p) => new URL(p.url).pathname).join(' ')}], failed ${failed.length} [${failed.map((f) => f.url.pathname).join(' ')}], left ${queue.length}, prices seen ${pages.some((p) => hasPriceText(p.text))}`)
+  console.info(`venue-reader ${first.url.hostname}: read ${pages.length} [${pages.map((p) => new URL(p.url).pathname).join(' ')}], failed ${failed.length} [${failed.map((f) => f.url.pathname).join(' ')}], left ${queue.length}, location copies skipped ${locationCopies.size}, prices seen ${pages.some((p) => hasPriceText(p.text))}`)
   // Best first across every page read; a menu or anything scored below zero is never read.
   pdfLinks.sort((a, b) => b.score - a.score)
   const pdfs: { url: string }[] = []
@@ -544,5 +585,5 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
     .filter((l) => KEYWORDS.test(l.text) || KEYWORDS.test(l.url.toString()))
     .slice(0, 60)
     .map((l) => ({ url: l.url.toString(), text: l.text }))
-  return { home: first.url, pages, links, bookingHosts: [...bookingHosts], pdfs }
+  return { home: first.url, pages, links, bookingHosts: [...bookingHosts], pdfs, locationCopies: locationCopies.size }
 }

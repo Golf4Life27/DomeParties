@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing, placeWords } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing, placeWords, unanchoredCopy } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -242,4 +242,21 @@ test('a chain\'s other cities are skipped by the city on file, even from a chain
   const st = new URL('https://www.sparetimeentertainment.com/pineville/birthday-parties/')
   const stKnown = [st, new URL('https://www.sparetimeentertainment.com/pineville/events/')]
   assert.equal(otherBranch(new URL('https://www.sparetimeentertainment.com/birthday-parties/'), st, stKnown, placeWords('10600 Centrum Pkwy, Pineville, NC 28134')), false)
+})
+
+test('with no city known, a chain page\'s copies at each location are skipped, not read in link order (self-serve signup, Dec 6)', () => {
+  const u = (p: string) => new URL(p, 'https://craftaxethrowing.com/')
+  const start = u('/pricing')
+  const known = [start, u('/parties-and-events'), u('/us/mo/springfield/parties-and-events'), u('/us/nc/graham/parties-and-events'), u('/us/ne/omaha/parties-and-events')]
+  for (const p of ['/us/mo/springfield/parties-and-events', '/us/nc/graham/parties-and-events', '/us/sc/columbia/parties-and-events'])
+    assert.ok(unanchoredCopy(u(p), start, known), p)
+  // Chain-wide pages, and a page with only one other copy, are still read.
+  for (const p of ['/parties-and-events', '/birthday-club', '/us/mo/springfield/faq'])
+    assert.equal(unanchoredCopy(u(p), start, known), false, p)
+  // With the city on file the Dec 5 rule decides instead.
+  assert.equal(unanchoredCopy(u('/us/mo/springfield/parties-and-events'), start, known, ['springfield']), false)
+  // A one-venue site's sections with different names are not copies (Monster Mini Golf Norwood, Surge).
+  const m = (p: string) => new URL(p, 'https://monsterminigolf.com/')
+  const mk = [m('/events/birthday-parties/children/'), m('/events/birthday-parties/parents/'), m('/events/birthday-parties/adults/'), m('/events/field-trips/')]
+  for (const k of mk) assert.equal(unanchoredCopy(k, m('/locations/us/ma/norwood/birthday-parties'), mk), false, k.pathname)
 })
