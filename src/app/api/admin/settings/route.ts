@@ -27,10 +27,12 @@ const schema = z.object({
       }
     })
     .transform((list) => (list.length > 0 ? list.join(', ') : null)),
+  // Blank = the Dome's own Google listing; 'off' = no review ask (lib/review.ts).
   reviewUrl: z
     .string()
     .url()
     .or(z.literal(''))
+    .or(z.literal('off'))
     .transform((v) => (v === '' ? null : v))
     .nullable(),
   depositPercent: z.number().int().min(0).max(100),

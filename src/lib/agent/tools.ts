@@ -9,6 +9,7 @@ import { bookingToken } from '@/lib/sign'
 import { refreshVenueDay } from '@/lib/ygb'
 import { describeWindow, hoursContext } from '@/lib/hours'
 import { addDays, formatDateLong, minutesToLabelWithDay, todayStr } from '@/lib/time'
+import { portionNote } from '@/lib/portion'
 
 // The chat agent's hands. Every price, time and hold goes through the same code
 // the booking wizard uses, so the agent can never quote a number the checkout
@@ -263,7 +264,7 @@ async function partyOptions() {
     food: fnb.map((f) => ({
       id: f.id,
       name: f.name,
-      description: f.description,
+      description: portionNote(f) ? `${f.description} ${portionNote(f)}` : f.description,
       price: f.pricingType === 'PER_PERSON' ? `${dollars(f.price)} per guest` : `${dollars(f.price)} flat`,
       dietary: f.dietaryNotes,
     })),
@@ -271,7 +272,7 @@ async function partyOptions() {
       id: a.id,
       name: a.name,
       category: a.category,
-      description: a.description,
+      description: portionNote(a) ? `${a.description} ${portionNote(a)}` : a.description,
       price: `${dollars(a.price)} ${a.unit === 'PER_PERSON' ? 'per guest' : a.unit === 'PER_30_MIN' ? 'per 30 minutes' : 'each'}`,
     })),
   }

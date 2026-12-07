@@ -7,6 +7,8 @@ import { minutesToLabel, formatDateLong } from '@/lib/time'
 import { track } from '@/lib/track'
 import { VENUE } from '@/lib/venue'
 import PaymentStep from './PaymentStep'
+import { HEARD_OPTIONS, HEARD_DETAIL_PROMPT, readHeard, type HeardOption } from '@/lib/heard'
+import { portionNote } from '@/lib/portion'
 
 // ---- Types (mirror the catalog API) ---------------------------------------
 type Pkg = {
@@ -143,6 +145,8 @@ export default function BookPage() {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [notes, setNotes] = useState('')
+  const [heard, setHeard] = useState<HeardOption | ''>('')
+  const [heardDetail, setHeardDetail] = useState('')
   const [waiverSigned, setWaiverSigned] = useState(false)
   const [waiverName, setWaiverName] = useState('')
   const [waiverGuardian, setWaiverGuardian] = useState(false)
@@ -255,6 +259,12 @@ export default function BookPage() {
         }
         if (booking.customerName) setName(booking.customerName)
         if (booking.customerPhone) setPhone(booking.customerPhone)
+        if (booking.notes) {
+          const h = readHeard(booking.notes)
+          setNotes(h.rest)
+          if (h.source) setHeard(h.source)
+          if (h.detail) setHeardDetail(h.detail)
+        }
         // Resume at the first incomplete step. A family who already chose a date
         // and time goes straight to "Your details" with every choice kept (food
         // and extras are optional and one Back away). Checkout re-checks the time,
@@ -493,12 +503,18 @@ export default function BookPage() {
       setError('Please enter your name.')
       return
     }
+    if (!heard) {
+      setError('Please tell us how you heard about us.')
+      return
+    }
     setBusy(true)
     try {
       await patchDraft({
         customerName: name,
         customerPhone: phone,
         notes,
+        heardAbout: heard,
+        heardAboutDetail: HEARD_DETAIL_PROMPT[heard] ? heardDetail.trim() || null : null,
         waiverSigned: true,
         waiverSignedName: waiverName,
         waiverGuardian,
@@ -1016,6 +1032,9 @@ export default function BookPage() {
                             </span>
                           </div>
                           <p className="text-sm text-foreground/70">{a.description}</p>
+                          {portionNote(a) && (
+                            <p className="mt-1 text-sm font-semibold text-foreground/90">{portionNote(a)}</p>
+                          )}
                           <p className="mt-1 text-sm font-semibold text-brand">
                             {formatCents(a.price)}
                             {a.unit === 'PER_PERSON' && ' /guest'}
@@ -1120,6 +1139,30 @@ export default function BookPage() {
                   placeholder="(555) 555-5555"
                   className="w-full rounded-lg border border-white/20 px-4 py-3 outline-none focus:border-brand"
                 />
+              </div>
+              <div className="mt-4">
+                <Label>How did you hear about us?</Label>
+                <select
+                  value={heard}
+                  onChange={(e) => setHeard(e.target.value as HeardOption | '')}
+                  className="w-full rounded-lg border border-white/20 bg-surface px-4 py-3 outline-none focus:border-brand"
+                >
+                  <option value="">Choose one</option>
+                  {HEARD_OPTIONS.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+                {heard && HEARD_DETAIL_PROMPT[heard] && (
+                  <input
+                    value={heardDetail}
+                    onChange={(e) => setHeardDetail(e.target.value)}
+                    maxLength={80}
+                    placeholder={HEARD_DETAIL_PROMPT[heard]}
+                    className="mt-2 w-full rounded-lg border border-white/20 px-4 py-3 outline-none focus:border-brand"
+                  />
+                )}
               </div>
               <div className="mt-4">
                 <Label>Anything we should know? (optional)</Label>

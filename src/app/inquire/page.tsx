@@ -3,6 +3,7 @@
 import { use, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { track } from '@/lib/track'
+import { HEARD_OPTIONS, HEARD_DETAIL_PROMPT, type HeardOption } from '@/lib/heard'
 
 const EVENT_TYPES = [
   { key: 'CORPORATE', label: '💼 Corporate / team' },
@@ -50,6 +51,8 @@ export default function InquirePage({ searchParams }: { searchParams: Search }) 
   const [customerEmail, setEmail] = useState(q(sp, 'email', 160))
   const [customerPhone, setPhone] = useState(q(sp, 'phone', 40))
   const [message, setMessage] = useState(q(sp, 'message', 2000))
+  const [heard, setHeard] = useState<HeardOption | ''>('')
+  const [heardDetail, setHeardDetail] = useState('')
   const [busy, setBusy] = useState(false)
   // A family sent here from the booking page with a short-notice date already
   // typed their email there; it comes through sessionStorage, never the address.
@@ -89,6 +92,10 @@ export default function InquirePage({ searchParams }: { searchParams: Search }) 
       setError('Please enter your name and a valid email.')
       return
     }
+    if (!heard) {
+      setError('Please tell us how you heard about us.')
+      return
+    }
     setBusy(true)
     const res = await fetch('/api/leads', {
       method: 'POST',
@@ -106,6 +113,8 @@ export default function InquirePage({ searchParams }: { searchParams: Search }) 
         customerPhone: customerPhone || null,
         message: message || null,
         source,
+        heardAbout: heard,
+        heardAboutDetail: HEARD_DETAIL_PROMPT[heard] ? heardDetail.trim() || null : null,
       }),
     })
     setBusy(false)
@@ -260,6 +269,27 @@ export default function InquirePage({ searchParams }: { searchParams: Search }) 
                   <Label>Phone (optional)</Label>
                   <input value={customerPhone} onChange={(e) => setPhone(e.target.value)} className={input} placeholder="(555) 555-5555" />
                 </div>
+              </div>
+
+              <div>
+                <Label>How did you hear about us?</Label>
+                <select value={heard} onChange={(e) => setHeard(e.target.value as HeardOption | '')} className={input}>
+                  <option value="">Choose one</option>
+                  {HEARD_OPTIONS.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+                {heard && HEARD_DETAIL_PROMPT[heard] && (
+                  <input
+                    value={heardDetail}
+                    onChange={(e) => setHeardDetail(e.target.value)}
+                    maxLength={80}
+                    className={`${input} mt-2`}
+                    placeholder={HEARD_DETAIL_PROMPT[heard]}
+                  />
+                )}
               </div>
 
               <div>

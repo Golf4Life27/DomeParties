@@ -4,6 +4,7 @@ import { formatCents } from '@/lib/money'
 import { minutesToLabel } from '@/lib/time'
 import { StatusBadge } from '../StatusBadge'
 import type { BookingStatus } from '@/generated/prisma'
+import { heardLabel } from '@/lib/heard'
 
 export const dynamic = 'force-dynamic'
 
@@ -76,7 +77,10 @@ export default async function BookingsList({
                     {b.reference}
                   </Link>
                 </td>
-                <td className="px-4 py-3">{b.customerName ?? '—'}</td>
+                <td className="px-4 py-3">
+                  {b.customerName ?? '—'}
+                  {heardLabel(b.notes) && <span className="block text-xs text-foreground/50">Heard: {heardLabel(b.notes)}</span>}
+                </td>
                 <td className="px-4 py-3">
                   {b.status === 'DRAFT' ? '—' : `${b.date.toISOString().slice(0, 10)} ${minutesToLabel(b.startMinutes)}`}
                 </td>

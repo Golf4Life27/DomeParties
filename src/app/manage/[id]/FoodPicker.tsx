@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { formatCents } from '@/lib/money'
+import { portionNote } from '@/lib/portion'
 
 type Fnb = {
   id: string
@@ -73,6 +74,7 @@ export default function FoodPicker({
           <div className="flex-1">
             <span className="font-semibold">{f.name}</span>
             <p className="text-sm text-foreground/70">{f.description}</p>
+            {portionNote(f) && <p className="mt-1 text-sm font-semibold text-foreground/90">{portionNote(f)}</p>}
             {f.dietaryNotes && <p className="mt-0.5 text-xs text-foreground/50">{f.dietaryNotes}</p>}
             <p className="mt-1 text-sm font-semibold text-brand">
               {f.pricingType === 'PER_PERSON'

@@ -1,3 +1,5 @@
+import { readHeard, withHeard, type HeardOption } from '@/lib/heard'
+import { reviewLink } from '@/lib/review'
 import { prisma } from '@/lib/db'
 import { RECOVERY_STOPPED, RECOVERY_UNSUBSCRIBED, recoverySkipReason, slotReminderFacts } from '@/lib/recovery'
 import { computeQuote, addOnLineTotal, baysFor } from '@/lib/pricing'
@@ -103,6 +105,8 @@ export type UpdateBookingFields = {
   customerEmail?: string
   customerPhone?: string
   notes?: string
+  heardAbout?: HeardOption
+  heardAboutDetail?: string | null
   waiverSigned?: boolean
   waiverSignedName?: string
   waiverGuardian?: boolean
@@ -120,7 +124,16 @@ export async function updateDraft(id: string, fields: UpdateBookingFields) {
   if (fields.customerName !== undefined) data.customerName = fields.customerName
   if (fields.customerEmail !== undefined) data.customerEmail = fields.customerEmail
   if (fields.customerPhone !== undefined) data.customerPhone = fields.customerPhone
-  if (fields.notes !== undefined) data.notes = fields.notes
+  if (fields.heardAbout || fields.notes !== undefined) {
+    // The "how did you hear about us" answer rides on the first line of notes
+    // (see lib/heard.ts). Editing the guest's own notes keeps an earlier answer.
+    const prev = (await prisma.booking.findUnique({ where: { id }, select: { notes: true } }))?.notes ?? null
+    const base = fields.notes !== undefined ? fields.notes : prev
+    const earlier = readHeard(prev)
+    if (fields.heardAbout) data.notes = withHeard(base, fields.heardAbout, fields.heardAboutDetail)
+    else if (earlier.source) data.notes = withHeard(base, earlier.source, earlier.detail)
+    else data.notes = base
+  }
   if (fields.waiverSigned !== undefined) {
     data.waiverSigned = fields.waiverSigned
     data.waiverSignedAt = fields.waiverSigned ? new Date() : null
@@ -419,7 +432,11 @@ export async function createQuoteBookingFromLead(leadId: string, input: QuoteInp
       customerName: lead.customerName,
       customerEmail: lead.customerEmail,
       customerPhone: lead.customerPhone,
-      notes: input.message ?? null,
+      // Carry the inquiry's "how did you hear about us" answer onto the booking.
+      notes: (() => {
+        const h = readHeard(lead.message)
+        return h.source ? withHeard(input.message ?? '', h.source, h.detail) : (input.message ?? null)
+      })(),
       packageTotal: input.total, // lump custom quote
       total: input.total,
       depositAmount,
@@ -1684,7 +1701,6 @@ export async function completePastEvents() {
     where: { status: 'CONFIRMED', date: { lt: today } },
     take: 100,
   })
-  const setting = await prisma.setting.findUniqueOrThrow({ where: { id: 1 } })
   for (const b of past) {
     await prisma.booking.update({ where: { id: b.id }, data: { status: 'COMPLETED' } })
     if (b.balanceDue > 0 && !b.balancePaid) {
@@ -1698,16 +1714,50 @@ export async function completePastEvents() {
         urgent: true,
       })
     }
-    if (b.customerEmail && !b.thankYouSentAt && (b.balancePaid || b.balanceDue === 0)) {
-      const email = buildThankYouEmail({
-        customerName: b.customerName ?? 'there',
-        reference: b.reference,
-        reviewUrl: setting.reviewUrl,
-        bookUrl: `${appUrl()}/book`,
-      })
-      await sendEmail({ to: b.customerEmail, subject: email.subject, html: email.html, text: email.text })
-      await prisma.booking.update({ where: { id: b.id }, data: { thankYouSentAt: new Date() } })
-    }
   }
-  return { completed: past.length }
+  const thanked = await sendDayAfterThankYous()
+  return { completed: past.length, thanked }
+}
+
+/**
+ * The day after each party, thank the host and ask for an honest Google review.
+ * Every family that held a booking gets the same email: no reward, no screening
+ * on how it went, and no longer skipped when a balance shows owing (it is often
+ * settled at the venue and not marked). Sent from 10am venue time, not at
+ * midnight when the event rolls over. Looks back two days so a missed run still
+ * catches up, never further, so old events don't suddenly get one.
+ */
+export async function sendDayAfterThankYous() {
+  const hour = Number(
+    new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hour12: false }).format(new Date()),
+  )
+  if (hour < 10 || hour >= 20) return 0
+  const today = todayVenueMidnight()
+  const twoDaysAgo = new Date(today.getTime() - 2 * 86_400_000)
+  const due = await prisma.booking.findMany({
+    where: {
+      status: 'COMPLETED',
+      thankYouSentAt: null,
+      customerEmail: { not: null },
+      date: { gte: twoDaysAgo, lt: today },
+    },
+    take: 100,
+  })
+  if (!due.length) return 0
+  const setting = await prisma.setting.findUniqueOrThrow({ where: { id: 1 } })
+  const link = reviewLink(setting)
+  let sent = 0
+  for (const b of due) {
+    const email = buildThankYouEmail({
+      customerName: b.customerName ?? 'there',
+      reference: b.reference,
+      reviewUrl: link,
+      bookUrl: `${appUrl()}/book`,
+    })
+    // Mark first so a send that throws is never retried into a duplicate.
+    await prisma.booking.update({ where: { id: b.id }, data: { thankYouSentAt: new Date() } })
+    await sendEmail({ to: b.customerEmail as string, subject: email.subject, html: email.html, text: email.text })
+    sent++
+  }
+  return sent
 }
