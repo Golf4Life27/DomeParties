@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing, placeWords, unanchoredCopy } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing, placeWords, unanchoredCopy, locationName } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -259,4 +259,14 @@ test('with no city known, a chain page\'s copies at each location are skipped, n
   const m = (p: string) => new URL(p, 'https://monsterminigolf.com/')
   const mk = [m('/events/birthday-parties/children/'), m('/events/birthday-parties/parents/'), m('/events/birthday-parties/adults/'), m('/events/field-trips/')]
   for (const k of mk) assert.equal(unanchoredCopy(k, m('/locations/us/ma/norwood/birthday-parties'), mk), false, k.pathname)
+})
+
+test('a chain\'s skipped locations are offered to the owner by name (self-serve signup, Dec 7)', () => {
+  // Link words as Craft Axe's all-locations page shows them.
+  assert.equal(locationName('Springfield, MO 12 lanes · 3 session options \n$19 /person from', '/us/mo/springfield'), 'Springfield, MO')
+  assert.equal(locationName('East Ridge, TN 10 lanes · 3 session options \n$20 /person from', '/us/tn/chattanooga'), 'East Ridge, TN')
+  // No usable words: the name comes from the address.
+  assert.equal(locationName('', '/us/tn/west-knoxville'), 'West Knoxville, TN')
+  assert.equal(locationName('Book now and save on your next visit to our fun center today', '/locations/norwood'), 'Norwood')
+  assert.equal(locationName('12', '/fort-mill'), 'Fort Mill')
 })

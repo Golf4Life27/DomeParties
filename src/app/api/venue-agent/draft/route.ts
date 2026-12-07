@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   try {
     const d = pasted ? await draftFromPasted({ text, pdfBase64, website }, email) : await draftFromSite(website!, email)
     console.log('[venue-agent] drafted', { venue: d.profile.slug, pages: d.sources.length, ...d.usage })
-    return NextResponse.json({ profile: d.profile, unsure: d.unsure, sources: d.sources, ...(isPreview() ? { usage: d.usage } : {}) })
+    return NextResponse.json({ profile: d.profile, unsure: d.unsure, sources: d.sources, ...(d.locations ? { manyLocations: true, locations: d.locations } : {}), ...(isPreview() ? { usage: d.usage } : {}) })
   } catch (e) {
     if (e instanceof SiteError) return NextResponse.json({ error: e.message, canPaste: true }, { status: 422 })
     if (e instanceof PastedError) return NextResponse.json({ error: e.message }, { status: 400 })

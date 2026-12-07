@@ -59,6 +59,8 @@ export async function GET(req: NextRequest) {
     if ('error' in site) return NextResponse.json(site)
     return NextResponse.json({
       pages: site.pages.map((p) => ({ url: p.url, chars: p.text.length })),
+      locationCopies: site.locationCopies,
+      locations: site.locations,
       finds: finds.map((n) => ({
         find: n,
         hits: site.pages.flatMap((p) =>

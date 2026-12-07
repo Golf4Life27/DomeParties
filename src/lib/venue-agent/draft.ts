@@ -18,7 +18,15 @@ export type Draft = {
   usage: { inputTokens: number; outputTokens: number }
   /** Prices the setup holds that the pages read don't write as a price (website drafts only). */
   unconfirmed?: PriceFinding[]
+  /** A chain's locations the reader saw linked but didn't read, for the owner to pick theirs (website drafts only). */
+  locations?: { url: string; name: string }[]
 }
+
+/** The owner's line when a chain's all-locations page was given: the signup screen shows a location
+ *  picker in its place, and the full setup page shows the line. */
+export const LOCATION_LINE =
+  'Your website lists more than one location, and the page you gave covers all of them, so we only read the pages for every location. Give us the web page for your own location to add its prices.'
+
 
 const SYSTEM = `You set up a website chat agent for an entertainment venue (golf dome, indoor golf simulators, driving range, bowling center or family entertainment center) by reading the venue's own website.
 
@@ -116,10 +124,8 @@ export async function draftFromSite(website: string, contactEmail: string | null
   if (line) d.unsure = [line, ...d.unsure].slice(0, 30)
   // A chain's page that covers every location: other cities' copies were skipped, so ask which is theirs.
   if (site.locationCopies > 0) {
-    d.unsure = [
-      'Your website lists more than one location, and the page you gave covers all of them, so we only read the pages for every location. Give us the web page for your own location to add its prices.',
-      ...d.unsure,
-    ].slice(0, 30)
+    d.unsure = [LOCATION_LINE, ...d.unsure].slice(0, 30)
+    d.locations = site.locations
   }
   if (!hasAnyPrice(d.profile) && site.bookingHosts.length > 0) {
     throw new SiteError(

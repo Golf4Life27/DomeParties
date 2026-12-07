@@ -196,6 +196,8 @@ export type SitePages = {
   pdfs: { url: string }[]
   /** Pages skipped as one location's copy of a chain page, when no city was known (see unanchoredCopy). */
   locationCopies: number
+  /** The locations a chain's page links to, when the reader skipped their pages: the owner picks theirs. */
+  locations: { url: string; name: string }[]
 }
 
 /** Booking and ticketing tools venues commonly embed or link to for parties and groups. */
@@ -475,10 +477,14 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
   const seen = new Set([pageKey(first.url)])
   const queue: { url: URL; score: number; order: number }[] = []
   let order = 0
+  // The words each same-site link is shown with, so a skipped location can be offered by its name.
+  const linkWords = new Map<string, string>()
   const enqueue = (html: string, base: URL) => {
     const onPage = linksIn(html, base)
     for (const l of onPage) {
       if (bare(l.url.hostname) !== bare(first.url.hostname)) continue
+      const at = l.url.pathname.toLowerCase().replace(/\/+$/, '') || '/'
+      if (l.text.trim() && !linkWords.has(at)) linkWords.set(at, l.text)
       if (!(KEYWORDS.test(l.text) || KEYWORDS.test(l.url.pathname))) continue
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
@@ -607,5 +613,23 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
     .filter((l) => KEYWORDS.test(l.text) || KEYWORDS.test(l.url.toString()))
     .slice(0, 60)
     .map((l) => ({ url: l.url.toString(), text: l.text }))
-  return { home: first.url, pages, links, bookingHosts: [...bookingHosts], pdfs, locationCopies: locationCopies.size }
+  // Only locations the site itself links to by their own page, so every one offered opens.
+  const locations = [...locationRoots]
+    .filter((r) => linkWords.has(r))
+    .map((r) => ({ url: new URL(r, first.url).toString(), name: locationName(linkWords.get(r)!, r) }))
+    .slice(0, 30)
+  return { home: first.url, pages, links, bookingHosts: [...bookingHosts], pdfs, locationCopies: locationCopies.size, locations }
+}
+
+/** A location's name for the owner to pick, from the words its link is shown with ("Springfield, MO
+ *  12 lanes · 3 session options $19 /person from" gives "Springfield, MO"), else from its address
+ *  (/us/mo/springfield gives "Springfield, MO"). */
+export function locationName(text: string, path: string): string {
+  const words = text.split(/[\n·|•]/)[0].replace(/\s+\d.*$/, '').replace(/\s+/g, ' ').trim()
+  if (words.length >= 2 && words.length <= 40 && /[a-z]{2}/i.test(words)) return words
+  const segs = path.split('/').filter(Boolean)
+  const title = (s: string) => s.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+  const last = title(segs.at(-1) ?? '')
+  const prev = segs.at(-2) ?? ''
+  return /^[a-z]{2}$/i.test(prev) && segs.length >= 3 ? `${last}, ${prev.toUpperCase()}` : last
 }

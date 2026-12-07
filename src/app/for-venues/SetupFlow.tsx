@@ -11,7 +11,7 @@ import type { VenueProfile } from '@/lib/venue-agent/profile'
 // let us read it (or they have none), they paste their party page or price
 // list, or upload a PDF of it, and get the same draft.
 
-type Draft = { profile: VenueProfile; unsure: string[]; sources: string[] }
+type Draft = { profile: VenueProfile; unsure: string[]; sources: string[]; manyLocations?: boolean; locations?: { url: string; name: string }[] }
 const DAYS: [keyof VenueProfile['hours'], string][] = [
   ['mon', 'Mon'],
   ['tue', 'Tue'],
@@ -46,16 +46,19 @@ export default function SetupFlow({ origin }: { origin: string }) {
   const [plan, setPlan] = useState<PlanId>('pro')
   const [name, setName] = useState('')
   const [fixes, setFixes] = useState('')
+  const [placePage, setPlacePage] = useState('')
   const [done, setDone] = useState<string | null>(null)
   const extra = useMemo(() => ({ profile }), [profile])
 
-  async function read() {
+  // site: a chain owner's own location page, picked after a read of a page that covers every location.
+  async function read(site?: string) {
     setBusy(true)
     setError(null)
     try {
-      const body = pasteMode
+      if (site != null) setWebsite(site)
+      const body = pasteMode && site == null
         ? { website: website || null, email: email || null, text: pasted || null, pdfBase64: pdf?.base64 ?? null }
-        : { website, email: email || null }
+        : { website: site ?? website, email: email || null }
       const r = await fetch('/api/venue-agent/draft', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -172,6 +175,8 @@ export default function SetupFlow({ origin }: { origin: string }) {
   }
 
   const p = profile
+  // The picker above stands in for the draft's line asking a chain's owner for their location's page.
+  const shownUnsure = draft.manyLocations ? draft.unsure.filter((u) => !u.startsWith('Your website lists more than one location')) : draft.unsure
   const snippet = `<script src="${origin}/venue-chat.js?venue=${p.slug}" async></script>`
 
   return (
@@ -179,6 +184,26 @@ export default function SetupFlow({ origin }: { origin: string }) {
       <div className="sf-card">
         <h3>Step 2: check what we found</h3>
         <p>Fix anything that’s off. Everything your chat says comes from this.</p>
+        {draft.manyLocations && (
+          <div className="sf-unsure" data-locations style={{ paddingLeft: 10, marginBottom: 10 }}>
+            <strong>Which location is yours?</strong> The page you gave covers {(draft.locations?.length ?? 0) > 1 ? `all ${draft.locations!.length} of your locations` : 'more than one location'}, so we only read the pages every location shares. Pick yours, or give its web page, to read its own prices.
+            {(draft.locations?.length ?? 0) > 0 && (
+              <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {draft.locations!.map((pl) => (
+                  <button key={pl.url} type="button" disabled={busy} onClick={() => void read(pl.url)}>
+                    {pl.name}
+                  </button>
+                ))}
+              </span>
+            )}
+            <span style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+              <input value={placePage} onChange={(e) => setPlacePage(e.target.value)} placeholder="yourvenue.com/your-city" aria-label="Your location’s web page" />
+              <button type="button" disabled={busy || placePage.trim().length < 4} onClick={() => void read(placePage.trim())}>
+                {busy ? 'Reading… about a minute' : 'Read it'}
+              </button>
+            </span>
+          </div>
+        )}
         <label>
           Venue name
           <input value={p.name} onChange={(e) => set({ name: e.target.value })} />
@@ -244,11 +269,11 @@ export default function SetupFlow({ origin }: { origin: string }) {
             </li>
           ))}
         </ul>
-        {draft.unsure.length > 0 && (
+        {shownUnsure.length > 0 && (
           <>
             <h4>We couldn’t find these on your site</h4>
             <ul className="sf-unsure">
-              {draft.unsure.map((u, i) => (
+              {shownUnsure.map((u, i) => (
                 <li key={i}>{u}</li>
               ))}
             </ul>
