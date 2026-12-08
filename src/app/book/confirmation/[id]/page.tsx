@@ -114,18 +114,23 @@ export default async function ConfirmationPage({
           </dl>
         </div>
 
-        {confirmed && (
+        {(confirmed || booking.depositPaid) && (
           <div className="mt-6 rounded-2xl bg-brand-light p-6 text-center">
-            <h2 className="font-bold text-brand">Make it even better 🎈</h2>
+            {/* Food is no longer asked before the deposit, so this is where it
+                gets chosen: the first thing they see once the party is theirs. */}
+            <h2 className="font-bold text-brand">
+              {booking.fnbPackage ? 'Make it even better 🎈' : 'Next: food & drinks 🍕'}
+            </h2>
             <p className="mt-1 text-sm text-foreground/70">
-              Add food &amp; extras, pay your balance ahead, or grab a shareable invite link
-              for your guests.
+              {booking.fnbPackage
+                ? 'Add extras, pay your balance ahead, or grab a shareable invite link for your guests.'
+                : 'Pick pizza, drinks and extras for your party. They go on your balance — nothing to pay today.'}
             </p>
             <Link
-              href={`/manage/${booking.id}`}
+              href={`/manage/${booking.id}${booking.fnbPackage ? '' : '#food'}`}
               className="mt-4 inline-block rounded-full bg-brand px-6 py-3 font-semibold text-ink transition hover:bg-accent-dark"
             >
-              Manage your event →
+              {booking.fnbPackage ? 'Manage your event →' : 'Choose food & drinks →'}
             </Link>
           </div>
         )}

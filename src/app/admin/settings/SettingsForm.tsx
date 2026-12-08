@@ -25,7 +25,7 @@ type Setting = {
   cancelLargeThreshold: number
 }
 
-const FIELDS: { key: keyof Setting; label: string; help?: string; step?: number; kind?: 'text' | 'bool' }[] = [
+const FIELDS: { key: keyof Setting; label: string; help?: string; step?: number; kind?: 'text' | 'bool' | 'review' }[] = [
   { key: 'openHour', label: 'Open hour (0–23)' },
   { key: 'closeHour', label: 'Close hour (1–24)' },
   { key: 'bayCapacity', label: 'Guests per bay' },
@@ -35,7 +35,7 @@ const FIELDS: { key: keyof Setting; label: string; help?: string; step?: number;
   { key: 'maxFnbGuests', label: 'Max extra food & drink guests (online)' },
   { key: 'holdMinutes', label: 'Unpaid hold expires after (min)' },
   { key: 'staffNotifyEmail', label: 'Staff notification emails — comma-separated for several (blank = off)', kind: 'text' },
-  { key: 'reviewUrl', label: 'Review link for thank-you emails (e.g. Google)', kind: 'text' },
+  { key: 'reviewUrl', label: 'Day-after Google review ask', kind: 'review' },
   { key: 'depositPercent', label: 'Deposit %' },
   { key: 'serviceChargePct', label: 'Service charge %' },
   { key: 'serviceChargeOnGolf', label: 'Service charge also on golf/bay charges', kind: 'bool' },
@@ -78,7 +78,30 @@ export default function SettingsForm({ setting }: { setting: Setting }) {
         {FIELDS.map((f) => (
           <label key={f.key} className="block">
             <span className="mb-1 block text-sm font-medium text-foreground/80">{f.label}</span>
-            {f.kind === 'bool' ? (
+            {f.kind === 'review' ? (
+              <span className="block space-y-2">
+                <span className="flex h-[42px] items-center gap-2 rounded-lg border border-black/15 px-3">
+                  <input
+                    type="checkbox"
+                    checked={values.reviewUrl !== 'off'}
+                    onChange={(e) => setValues((v) => ({ ...v, reviewUrl: e.target.checked ? '' : 'off' }))}
+                    className="h-4 w-4 accent-brand"
+                  />
+                  <span className="text-sm text-foreground/70">
+                    {values.reviewUrl !== 'off' ? 'On: every family gets it the day after their party' : 'Off'}
+                  </span>
+                </span>
+                {values.reviewUrl !== 'off' && (
+                  <input
+                    type="text"
+                    value={values.reviewUrl ?? ''}
+                    onChange={(e) => setValues((v) => ({ ...v, reviewUrl: e.target.value }))}
+                    placeholder="Blank = the Dome's own Google listing"
+                    className="w-full rounded-lg border border-black/15 px-3 py-2 outline-none focus:border-brand"
+                  />
+                )}
+              </span>
+            ) : f.kind === 'bool' ? (
               <span className="flex h-[42px] items-center gap-2 rounded-lg border border-black/15 px-3">
                 <input
                   type="checkbox"

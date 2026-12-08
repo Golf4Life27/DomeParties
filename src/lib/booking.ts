@@ -1,3 +1,5 @@
+import { readHeard, withHeard, type HeardOption } from '@/lib/heard'
+import { reviewLink } from '@/lib/review'
 import { prisma } from '@/lib/db'
 import { RECOVERY_STOPPED, RECOVERY_UNSUBSCRIBED, recoverySkipReason, slotReminderFacts } from '@/lib/recovery'
 import { computeQuote, addOnLineTotal, baysFor } from '@/lib/pricing'
@@ -5,7 +7,7 @@ import { availability } from '@/lib/availability'
 import { generateReference } from '@/lib/ref'
 import { getStripe, PAYMENT_METHOD_TYPES } from '@/lib/stripe'
 import { applyPercent, formatCents } from '@/lib/money'
-import { addDays, minutesToLabel, todayVenueMidnight, todayStr } from '@/lib/time'
+import { addDays, formatDateLong, minutesToLabel, todayVenueMidnight, todayStr } from '@/lib/time'
 import { debitGiftCard } from '@/lib/giftcards'
 import { redeemPromo, featuredRecoveryPromo } from '@/lib/promos'
 import { signApproval, bookingToken } from '@/lib/sign'
@@ -103,6 +105,8 @@ export type UpdateBookingFields = {
   customerEmail?: string
   customerPhone?: string
   notes?: string
+  heardAbout?: HeardOption
+  heardAboutDetail?: string | null
   waiverSigned?: boolean
   waiverSignedName?: string
   waiverGuardian?: boolean
@@ -120,7 +124,16 @@ export async function updateDraft(id: string, fields: UpdateBookingFields) {
   if (fields.customerName !== undefined) data.customerName = fields.customerName
   if (fields.customerEmail !== undefined) data.customerEmail = fields.customerEmail
   if (fields.customerPhone !== undefined) data.customerPhone = fields.customerPhone
-  if (fields.notes !== undefined) data.notes = fields.notes
+  if (fields.heardAbout || fields.notes !== undefined) {
+    // The "how did you hear about us" answer rides on the first line of notes
+    // (see lib/heard.ts). Editing the guest's own notes keeps an earlier answer.
+    const prev = (await prisma.booking.findUnique({ where: { id }, select: { notes: true } }))?.notes ?? null
+    const base = fields.notes !== undefined ? fields.notes : prev
+    const earlier = readHeard(prev)
+    if (fields.heardAbout) data.notes = withHeard(base, fields.heardAbout, fields.heardAboutDetail)
+    else if (earlier.source) data.notes = withHeard(base, earlier.source, earlier.detail)
+    else data.notes = base
+  }
   if (fields.waiverSigned !== undefined) {
     data.waiverSigned = fields.waiverSigned
     data.waiverSignedAt = fields.waiverSigned ? new Date() : null
@@ -419,7 +432,11 @@ export async function createQuoteBookingFromLead(leadId: string, input: QuoteInp
       customerName: lead.customerName,
       customerEmail: lead.customerEmail,
       customerPhone: lead.customerPhone,
-      notes: input.message ?? null,
+      // Carry the inquiry's "how did you hear about us" answer onto the booking.
+      notes: (() => {
+        const h = readHeard(lead.message)
+        return h.source ? withHeard(input.message ?? '', h.source, h.detail) : (input.message ?? null)
+      })(),
       packageTotal: input.total, // lump custom quote
       total: input.total,
       depositAmount,
@@ -1384,7 +1401,7 @@ export async function addAddOnToConfirmed(bookingId: string, addOnId: string, qu
     prisma.addOn.findUniqueOrThrow({ where: { id: addOnId } }),
     prisma.setting.findUniqueOrThrow({ where: { id: 1 } }),
   ])
-  if (booking.status !== 'CONFIRMED') throw new BookingIncompleteError('Booking is not confirmed')
+  if (!depositSecured(booking)) throw new BookingIncompleteError('Booking is not confirmed')
   if (!addOn.active || addOn.unit === 'PER_30_MIN') {
     throw new BookingIncompleteError('This extra can’t be added online — give us a call!')
   }
@@ -1423,6 +1440,84 @@ export async function addAddOnToConfirmed(bookingId: string, addOnId: string, qu
   })
 
   return { added: addOn.name, delta }
+}
+
+/**
+ * A booking whose deposit is in: confirmed, or paid and waiting on a staff bay
+ * check. Both are real parties, so both can add food and extras afterwards.
+ */
+export function depositSecured(b: { status: string; depositPaid: boolean }) {
+  return b.status === 'CONFIRMED' || (b.status === 'PENDING' && b.depositPaid)
+}
+
+/**
+ * Food after the deposit. The booking flow no longer asks about food before
+ * payment (most families who picked a time quit on the screens between the time
+ * and the deposit), so the food package is chosen here, after the party is
+ * reserved. The difference it makes to the price (food, its service charge and
+ * tax, worked out by the same quote the checkout uses) lands on the balance due
+ * at the event; nothing is charged now. Online only while the kitchen still has
+ * its notice window; inside it, a call.
+ */
+export async function addFoodToBooking(bookingId: string, fnbPackageId: string) {
+  const [booking, fnb, setting] = await Promise.all([
+    prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { addOns: true } }),
+    prisma.fnbPackage.findUniqueOrThrow({ where: { id: fnbPackageId } }),
+    prisma.setting.findUniqueOrThrow({ where: { id: 1 } }),
+  ])
+  if (!depositSecured(booking)) throw new BookingIncompleteError('Booking is not confirmed')
+  if (!fnb.active) throw new BookingIncompleteError('That food package isn’t available — give us a call!')
+  if (!booking.packageId) throw new BookingIncompleteError('Give us a call and we’ll add food for you.')
+  if (booking.fnbPackageId) {
+    throw new BookingIncompleteError('Your party already has food. To change it, give us a call.')
+  }
+  const dateStr = dateStrOf(booking.date)
+  if (dateStr < addDays(todayStr(), setting.leadTimeDaysOnline)) {
+    throw new BookingIncompleteError(
+      `Your party is less than ${setting.leadTimeDaysOnline} days away, so food is added by phone. Give us a call!`,
+    )
+  }
+
+  const base = {
+    partySize: booking.partySize,
+    fnbGuests: booking.fnbGuests,
+    packageId: booking.packageId,
+    addOns: booking.addOns.map((a) => ({ addOnId: a.addOnId, quantity: a.quantity })),
+    dateStr,
+    startMinutes: booking.startMinutes,
+  }
+  const [without, withFood] = await Promise.all([
+    computeQuote({ ...base, fnbPackageId: null }),
+    computeQuote({ ...base, fnbPackageId }),
+  ])
+  const fnbDelta = withFood.fnbTotal - without.fnbTotal
+  const scDelta = withFood.serviceCharge - without.serviceCharge
+  const taxDelta = withFood.taxAmount - without.taxAmount
+  const delta = withFood.total - without.total
+
+  const updated = await prisma.booking.update({
+    where: { id: bookingId, fnbPackageId: null }, // a double tap adds food once
+    data: {
+      fnbPackageId,
+      fnbTotal: { increment: fnbDelta },
+      serviceCharge: { increment: scDelta },
+      taxAmount: { increment: taxDelta },
+      total: { increment: delta },
+      balanceDue: { increment: delta },
+      balancePaid: false, // new charges reopen the balance
+    },
+  })
+
+  await notifyStaff({
+    title: `Food added — ${updated.reference}`,
+    lines: [
+      `${updated.customerName ?? 'Guest'} added ${fnb.name} for ${updated.partySize + updated.fnbGuests} guests.`,
+      `${formatCents(delta)} added to the balance due at the event (${formatDateLong(dateStr)}).`,
+    ],
+    adminPath: `/admin/bookings/${bookingId}`,
+  }).catch((e) => console.error('food-added staff note failed', e))
+
+  return { added: fnb.name, delta }
 }
 
 /** Staff action: confirm a deposit-paid booking that was held for review. */
@@ -1606,7 +1701,6 @@ export async function completePastEvents() {
     where: { status: 'CONFIRMED', date: { lt: today } },
     take: 100,
   })
-  const setting = await prisma.setting.findUniqueOrThrow({ where: { id: 1 } })
   for (const b of past) {
     await prisma.booking.update({ where: { id: b.id }, data: { status: 'COMPLETED' } })
     if (b.balanceDue > 0 && !b.balancePaid) {
@@ -1620,16 +1714,50 @@ export async function completePastEvents() {
         urgent: true,
       })
     }
-    if (b.customerEmail && !b.thankYouSentAt && (b.balancePaid || b.balanceDue === 0)) {
-      const email = buildThankYouEmail({
-        customerName: b.customerName ?? 'there',
-        reference: b.reference,
-        reviewUrl: setting.reviewUrl,
-        bookUrl: `${appUrl()}/book`,
-      })
-      await sendEmail({ to: b.customerEmail, subject: email.subject, html: email.html, text: email.text })
-      await prisma.booking.update({ where: { id: b.id }, data: { thankYouSentAt: new Date() } })
-    }
   }
-  return { completed: past.length }
+  const thanked = await sendDayAfterThankYous()
+  return { completed: past.length, thanked }
+}
+
+/**
+ * The day after each party, thank the host and ask for an honest Google review.
+ * Every family that held a booking gets the same email: no reward, no screening
+ * on how it went, and no longer skipped when a balance shows owing (it is often
+ * settled at the venue and not marked). Sent from 10am venue time, not at
+ * midnight when the event rolls over. Looks back two days so a missed run still
+ * catches up, never further, so old events don't suddenly get one.
+ */
+export async function sendDayAfterThankYous() {
+  const hour = Number(
+    new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hour12: false }).format(new Date()),
+  )
+  if (hour < 10 || hour >= 20) return 0
+  const today = todayVenueMidnight()
+  const twoDaysAgo = new Date(today.getTime() - 2 * 86_400_000)
+  const due = await prisma.booking.findMany({
+    where: {
+      status: 'COMPLETED',
+      thankYouSentAt: null,
+      customerEmail: { not: null },
+      date: { gte: twoDaysAgo, lt: today },
+    },
+    take: 100,
+  })
+  if (!due.length) return 0
+  const setting = await prisma.setting.findUniqueOrThrow({ where: { id: 1 } })
+  const link = reviewLink(setting)
+  let sent = 0
+  for (const b of due) {
+    const email = buildThankYouEmail({
+      customerName: b.customerName ?? 'there',
+      reference: b.reference,
+      reviewUrl: link,
+      bookUrl: `${appUrl()}/book`,
+    })
+    // Mark first so a send that throws is never retried into a duplicate.
+    await prisma.booking.update({ where: { id: b.id }, data: { thankYouSentAt: new Date() } })
+    await sendEmail({ to: b.customerEmail as string, subject: email.subject, html: email.html, text: email.text })
+    sent++
+  }
+  return sent
 }

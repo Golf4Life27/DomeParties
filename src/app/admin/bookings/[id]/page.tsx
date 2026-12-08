@@ -6,6 +6,7 @@ import { minutesToLabel, formatDateLong } from '@/lib/time'
 import { StatusBadge } from '../../StatusBadge'
 import BookingActions from './BookingActions'
 import { currentAdminRole } from '@/lib/admin-session'
+import { heardLabel, readHeard } from '@/lib/heard'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,7 +80,8 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
             k="Add-ons"
             v={b.addOns.length ? b.addOns.map((a) => `${a.addOn.name}${a.quantity > 1 ? ` ×${a.quantity}` : ''}${a.choices.length ? ` (${a.choices.join(', ')})` : ''}`).join(', ') : '—'}
           />
-          {b.notes && <Row k="Notes" v={b.notes} />}
+          <Row k="Heard about us" v={heardLabel(b.notes) ?? '—'} />
+          {readHeard(b.notes).rest.trim() && <Row k="Notes" v={readHeard(b.notes).rest} />}
         </Card>
 
         <Card title="Customer & waiver">

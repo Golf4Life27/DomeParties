@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { prisma } from '@/lib/db'
 import LeadActions from './LeadActions'
+import { heardLabel, readHeard } from '@/lib/heard'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,7 +31,8 @@ export default async function LeadDetail({ params }: { params: Promise<{ id: str
             <Row k="Headcount" v={lead.headcountMin || lead.headcountMax ? `${lead.headcountMin ?? '?'}–${lead.headcountMax ?? '?'}` : '—'} />
             <Row k="Budget" v={lead.budget ?? '—'} />
             <Row k="Must-haves" v={lead.mustHaves.length ? lead.mustHaves.join(', ') : '—'} />
-            {lead.message && <Row k="Message" v={lead.message} />}
+            <Row k="Heard about us" v={heardLabel(lead.message) ?? '—'} />
+            {readHeard(lead.message).rest.trim() && <Row k="Message" v={readHeard(lead.message).rest} />}
           </dl>
 
           {/* Which ad (if any) earned this lead. Only rendered when there is

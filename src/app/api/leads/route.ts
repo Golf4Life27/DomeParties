@@ -5,6 +5,7 @@ import { sendEmail, buildLeadAutoResponse } from '@/lib/email'
 import { notifyStaff } from '@/lib/booking'
 import { readAttribution } from '@/lib/attribution'
 import { sendMetaEvent } from '@/lib/meta'
+import { HEARD_OPTIONS, withHeard } from '@/lib/heard'
 
 const schema = z.object({
   eventType: z.enum(['BIRTHDAY', 'GROUP', 'CORPORATE', 'LEAGUE', 'BACHELOR', 'OTHER']).default('CORPORATE'),
@@ -21,6 +22,9 @@ const schema = z.object({
   // Where the lead came from. Constrained rather than free text so a public
   // endpoint can't write arbitrary strings into the admin lead list.
   source: z.enum(['website', 'chatbot']).default('website'),
+  // "How did you hear about us?" Kept on the first line of the message.
+  heardAbout: z.enum(HEARD_OPTIONS).optional(),
+  heardAboutDetail: z.string().max(120).nullish(),
 })
 
 // POST /api/leads — public inquiry capture + instant auto-response.
@@ -46,7 +50,7 @@ export async function POST(req: NextRequest) {
       customerName: d.customerName,
       customerEmail: d.customerEmail,
       customerPhone: d.customerPhone ?? null,
-      message: d.message ?? null,
+      message: d.heardAbout ? withHeard(d.message, d.heardAbout, d.heardAboutDetail) : (d.message ?? null),
       source: d.source,
       ...attr,
     },
