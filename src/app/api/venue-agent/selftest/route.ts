@@ -73,6 +73,7 @@ export async function GET(req: NextRequest) {
       links: site.links.slice(0, 60),
     })
   }
+  // ?pricecheck=<slug>[…]: each result lists the pages read as paths (host left off when it's the venue's own).
   // ?pricecheck=<slug>[,<slug>…|all][&page=<url>…][&pages=<n>]: re-reads each built demo's venue
   // website and checks that every price the demo quotes is written as a price there. No model call.
   const checkSlugs = req.nextUrl.searchParams.get('pricecheck')
@@ -96,6 +97,9 @@ export async function GET(req: NextRequest) {
         priced: findings.filter((f) => f.found === 'priced').length,
         notPriced: findings.filter((f) => f.found !== 'priced').map((f) => `${f.where}: ${f.amount}${f.kind === 'percent' ? '%' : ''} (${f.found})`),
         pages: site.pages.length,
+        // Which pages, in order, so two builds can be compared page by page (Dec 8).
+        read: site.pages.map((p) => pagePath(p.url)),
+        locationCopies: site.locationCopies,
       }
     }
     const results: unknown[] = []
@@ -161,4 +165,14 @@ export async function GET(req: NextRequest) {
     for (const k of Object.keys(usage) as (keyof typeof usage)[]) usage[k] += r.usage[k]
   }
   return NextResponse.json({ venue: venue.slug, turns, tools, handoffs, usage })
+}
+
+/** A page read, as its path and query, so lists from two builds compare line by line. */
+function pagePath(u: string): string {
+  try {
+    const x = new URL(u)
+    return `${x.pathname.replace(/\/+$/, '') || '/'}${x.search}`
+  } catch {
+    return u
+  }
 }
