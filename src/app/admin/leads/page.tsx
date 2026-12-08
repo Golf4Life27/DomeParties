@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { prisma } from '@/lib/db'
+import { heardLabel } from '@/lib/heard'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,6 +44,7 @@ export default async function LeadsList() {
                     {l.customerName}
                   </Link>
                   <span className="block text-xs text-foreground/50">{l.customerEmail}</span>
+                  {heardLabel(l.message) && <span className="block text-xs text-foreground/50">Heard: {heardLabel(l.message)}</span>}
                 </td>
                 <td className="px-4 py-3">{l.eventType}</td>
                 <td className="px-4 py-3">

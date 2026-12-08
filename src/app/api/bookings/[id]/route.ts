@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/db'
 import { updateDraft } from '@/lib/booking'
 import { activeWaiver } from '@/lib/waiver'
+import { HEARD_OPTIONS } from '@/lib/heard'
 
 const patchSchema = z.object({
   dateStr: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -24,6 +25,8 @@ const patchSchema = z.object({
   customerEmail: z.string().email().optional(),
   customerPhone: z.string().max(40).optional(),
   notes: z.string().max(2000).optional(),
+  heardAbout: z.enum(HEARD_OPTIONS).optional(),
+  heardAboutDetail: z.string().max(120).nullish(),
   waiverSigned: z.boolean().optional(),
   waiverSignedName: z.string().max(120).optional(),
   waiverGuardian: z.boolean().optional(),

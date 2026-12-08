@@ -820,10 +820,12 @@ export function buildThankYouEmail(data: {
   bookUrl: string
 }) {
   const subject = 'Thanks for partying at the Dome! 🏌️'
+  // Same neutral ask for everyone: no reward, and nothing that only invites the
+  // happy guests (Google bans both).
   const review = data.reviewUrl
     ? `
 
-Had a great time? A quick review means the world to a local business:
+How did it go? We'd be grateful if you'd share an honest review on Google. It takes a minute and helps other families find us:
 ${data.reviewUrl}`
     : ''
   const text = `Hi ${data.customerName},
@@ -837,8 +839,8 @@ ${data.bookUrl}
   const html = `<div style="font-family:system-ui,Arial,sans-serif;max-width:560px;margin:auto">
   <h1 style="color:#0e1740">Thanks for partying with us! 🎉</h1>
   <p>Hi ${data.customerName}, thank you for celebrating at Whitetail Ridge Golf Dome — we hope your crew had a blast.</p>
-  ${data.reviewUrl ? `<p>Had a great time? A quick review means the world to a local business:</p>
-  <p><a href="${data.reviewUrl}" style="background:#0e1740;color:#fff;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold">Leave a review ⭐</a></p>` : ''}
+  ${data.reviewUrl ? `<p>How did it go? We'd be grateful if you'd share an honest review on Google. It takes a minute and helps other families find us.</p>
+  <p><a href="${data.reviewUrl}" style="background:#0e1740;color:#fff;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold">Review us on Google</a></p>` : ''}
   <p>Planning the next one? Birthdays come around every year:</p>
   <p><a href="${data.bookUrl}" style="background:#c8ff2e;color:#08102c;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold">Book your next event →</a></p>
   <p style="color:#666;font-size:13px">Ref: ${data.reference}</p>

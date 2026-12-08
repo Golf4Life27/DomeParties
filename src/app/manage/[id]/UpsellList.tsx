@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { formatCents } from '@/lib/money'
+import { portionNote } from '@/lib/portion'
 
 type Item = {
   id: string
@@ -59,6 +60,7 @@ export default function UpsellList({
               )}
             </div>
             <p className="text-sm text-foreground/70">{a.description}</p>
+            {portionNote(a) && <p className="mt-1 text-sm font-semibold text-foreground/90">{portionNote(a)}</p>}
             <p className="mt-1 text-sm font-semibold text-brand">
               {a.unit === 'PER_PERSON'
                 ? `${formatCents(a.price)} /guest (${formatCents(a.price * partySize)} for your group)`
