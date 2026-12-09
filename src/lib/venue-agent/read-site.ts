@@ -326,11 +326,12 @@ export function linkScore(text: string, path: string): number {
  *  price), staff and team bios, the mission page, facility tours, advertising and sponsorship packages,
  *  and legal pages. Dec 8, across 291 pages read for 49 demo venues: The Golf Dome spent 3 of 8 reads on
  *  its job openings, "Mission & Team" and advertising pages, Golf-In 2 of 6 on its tour and team pages.
- *  Team building and team parties are party pages and are still read. */
+ *  Team building and team parties are party pages and are still read. Dec 9: "for your team" on City
+ *  Greens' business membership card read as "our team", so "our" must start a word. */
 export function offTopicPage(text: string, path: string): boolean {
   const s = `${text} ${path}`.toLowerCase()
   if (/team ?-?build|part(y|ies)|birthday/.test(s)) return false
-  return /career|\bjobs?\b|job-?openings?|employment|hiring|join[- ]our[- ]team|(meet|our)[- ]the[- ]team|(meet|our)[- ]team|\bstaff\b|mission|take[- ]a[- ]tour|virtual[- ]tour|facility[- ]tour|advertis|sponsor|privacy|terms[- ](of|and|&)|cookie/.test(s)
+  return /career|\bjobs?\b|job-?openings?|employment|hiring|join[- ]our[- ]team|\b(meet|our)[- ](the[- ])?team|\bstaff\b|mission|(take|book|schedule)[- ]a[- ]tour|virtual[- ]tour|facility[- ]tour|advertis|sponsor|privacy|terms[- ](of|and|&)|cookie/.test(s)
 }
 
 /** Dated calendar pages: one event's own page, a month, week, day or year view, or a dated
@@ -577,6 +578,9 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       const text = htmlToText(page.html).slice(0, 12000)
       // A redirect or a second address for a page already read, or the same page under another name.
       if (pages.some((x) => pageKey(new URL(x.url)) === pageKey(page.url) || x.text === text)) return
+      // Dec 9: Golf-In's tour page was still read, reached under another address that leads there.
+      // A page that lands on a skipped kind of page is dropped and doesn't use up a read.
+      if (batch[i].score < 100 && offTopicPage('', page.url.pathname)) return
       seen.add(pageKey(page.url))
       pages.push({ url: page.url.toString(), text })
       for (const h of bookingHostsIn(page.html, page.url)) bookingHosts.add(h)

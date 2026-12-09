@@ -282,6 +282,8 @@ test('job, team, tour, advertising and legal pages are never read; party and pri
     ['Careers', '/careers'],
     ['Privacy Policy', '/privacy-policy'],
     ['Terms of Service', '/terms-of-service'],
+    ['Book a Tour', '/book-a-tour'],
+    ['Meet the Team', '/our-team'],
   ])
     assert.ok(offTopicPage(t, p), p)
   for (const [t, p] of [
@@ -294,6 +296,8 @@ test('job, team, tour, advertising and legal pages are never read; party and pri
     ['Corporate Events', '/corporate-events'],
     ['Simulator Leagues', '/simulator-leagues/'],
     ['Team Parties', '/team-parties'],
+    // Dec 9: City Greens' business membership card.
+    ['Business Golf for your team A shared pool of hours', '/become-a-corporate-member'],
   ])
     assert.equal(offTopicPage(t, p), false, p)
   // A rates page that also lists memberships ranks with price pages, above a membership-only page and a league page.
