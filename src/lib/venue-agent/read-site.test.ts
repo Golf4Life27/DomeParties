@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing, placeWords, unanchoredCopy, locationName } from './read-site'
+import { cfDecode, htmlToText, linksIn, normaliseUrl, SiteError, tooThinToDraft, bookingHostsIn, pdfLinksIn, rankedPdfLinksIn, linkScore, otherLanguage, pageKey, calendarArchive, otherBranch, oneEventPage, postListing, placeWords, unanchoredCopy, locationName, offTopicPage } from './read-site'
 
 test('website addresses: plain names work, anything not a public site is refused', () => {
   assert.equal(normaliseUrl('example.com').toString(), 'https://example.com/')
@@ -269,4 +269,36 @@ test('a chain\'s skipped locations are offered to the owner by name (self-serve 
   assert.equal(locationName('', '/us/tn/west-knoxville'), 'West Knoxville, TN')
   assert.equal(locationName('Book now and save on your next visit to our fun center today', '/locations/norwood'), 'Norwood')
   assert.equal(locationName('12', '/fort-mill'), 'Fort Mill')
+})
+
+test('job, team, tour, advertising and legal pages are never read; party and price pages still are (Dec 9)', () => {
+  // From the Dec 8 page lists.
+  for (const [t, p] of [
+    ['Join Our Team', '/job-openings/'],
+    ['Mission & Team', '/about-us/'],
+    ['Corporate Advertising Packages', '/corporate-advertising/'],
+    ['', '/meet-our-team'],
+    ['', '/lets-take-a-tour'],
+    ['Careers', '/careers'],
+    ['Privacy Policy', '/privacy-policy'],
+    ['Terms of Service', '/terms-of-service'],
+  ])
+    assert.ok(offTopicPage(t, p), p)
+  for (const [t, p] of [
+    ['Team Building', '/team-building'],
+    ['Parties', '/parties-and-events/'],
+    ['Daily Rates & Memberships', '/rates-memberships/'],
+    ['Hours / Contact Us', '/hours-contact/'],
+    ['FAQ', '/faqs'],
+    ['About Us', '/about-us'],
+    ['Corporate Events', '/corporate-events'],
+    ['Simulator Leagues', '/simulator-leagues/'],
+    ['Team Parties', '/team-parties'],
+  ])
+    assert.equal(offTopicPage(t, p), false, p)
+  // A rates page that also lists memberships ranks with price pages, above a membership-only page and a league page.
+  assert.ok(linkScore('Daily Rates & Memberships', '/rates-memberships/') >= 3)
+  assert.ok(linkScore('Daily Rates & Memberships', '/rates-memberships/') > linkScore('Memberships', '/memberships'))
+  assert.ok(linkScore('Memberships', '/memberships') < linkScore('Hours', '/hours'))
+  assert.ok(linkScore('League Play', '/league-play') < linkScore('Hours', '/hours'))
 })

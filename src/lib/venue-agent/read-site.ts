@@ -314,10 +314,23 @@ export function linkScore(text: string, path: string): number {
   if (/pric|\brates?\b|cost|admission/.test(s)) n += 3
   if (/bowl|banquet|hall|rental/.test(s)) n += 3
   if (/hour|faq|book|reserv|menu|food|lane|bay|simulator|room/.test(s)) n += 1
-  if (/league|teams?\b(?! ?build)|member|career|job|employ|blog|news|waiver|privacy|terms|login|account|gift ?card|cart/.test(s)) n -= 4
+  // A membership page that also gives the day rates ("Daily Rates & Memberships") is a price page first.
+  if (/member/.test(s) && !/pric|\brates?\b|cost|admission/.test(s)) n -= 4
+  if (/league|teams?\b(?! ?build)|career|job|employ|blog|news|waiver|privacy|terms|login|account|gift ?card|cart/.test(s)) n -= 4
   // An events calendar lists one-off public events, not party packages: never a party page.
   if (/calendar/.test(s)) n -= 6
   return n
+}
+
+/** Pages that never help a party chat and can mislead it: job openings (their hourly pay reads like a
+ *  price), staff and team bios, the mission page, facility tours, advertising and sponsorship packages,
+ *  and legal pages. Dec 8, across 291 pages read for 49 demo venues: The Golf Dome spent 3 of 8 reads on
+ *  its job openings, "Mission & Team" and advertising pages, Golf-In 2 of 6 on its tour and team pages.
+ *  Team building and team parties are party pages and are still read. */
+export function offTopicPage(text: string, path: string): boolean {
+  const s = `${text} ${path}`.toLowerCase()
+  if (/team ?-?build|part(y|ies)|birthday/.test(s)) return false
+  return /career|\bjobs?\b|job-?openings?|employment|hiring|join[- ]our[- ]team|(meet|our)[- ]the[- ]team|(meet|our)[- ]team|\bstaff\b|mission|take[- ]a[- ]tour|virtual[- ]tour|facility[- ]tour|advertis|sponsor|privacy|terms[- ](of|and|&)|cookie/.test(s)
 }
 
 /** Dated calendar pages: one event's own page, a month, week, day or year view, or a dated
@@ -489,6 +502,7 @@ export async function readVenueSite(input: string, opts: { maxPages?: number; ex
       if (/\.(pdf|jpe?g|png|gif|zip)$/i.test(l.url.pathname)) continue
       if (otherLanguage(l.url.pathname, first.url.pathname)) continue
       if (calendarArchive(l.url) || postListing(l.url)) continue
+      if (offTopicPage(l.text, l.url.pathname)) continue
       const knownNow = [first.url, ...queue.map((q) => q.url), ...pages.map((x) => new URL(x.url))]
       if (otherBranch(l.url, first.url, knownNow, place)) continue
       if (unanchoredCopy(l.url, first.url, [...knownNow, ...onPage.map((x) => x.url)], place)) {
