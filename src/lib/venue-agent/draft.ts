@@ -3,7 +3,9 @@ import { z } from 'zod'
 import { parseProfile, venueProfileSchema, type VenueProfile, type Weekday } from './profile'
 import { readVenueSite, SiteError, type SitePages } from './read-site'
 import { venueAgentModel } from './run'
-import { checkPrices, unconfirmedLine, type PriceFinding } from './price-check'
+import { droppedLine, keepConfirmedPrices, type PriceFinding } from './price-check'
+import { plainLines } from './plain-words'
+import { guessesLine, markGuesses } from './guesses'
 
 // Turns a venue's website into a ready-to-check setup, so the owner only
 // confirms or fixes it instead of filling in a form. The website is only ever
@@ -16,7 +18,15 @@ export type Draft = {
   usage: { inputTokens: number; outputTokens: number }
   /** Prices the setup holds that the pages read don't write as a price (website drafts only). */
   unconfirmed?: PriceFinding[]
+  /** A chain's locations the reader saw linked but didn't read, for the owner to pick theirs (website drafts only). */
+  locations?: { url: string; name: string }[]
 }
+
+/** The owner's line when a chain's all-locations page was given: the signup screen shows a location
+ *  picker in its place, and the full setup page shows the line. */
+export const LOCATION_LINE =
+  'Your website lists more than one location, and the page you gave covers all of them, so we only read the pages for every location. Give us the web page for your own location to add its prices.'
+
 
 const SYSTEM = `You set up a website chat agent for an entertainment venue (golf dome, indoor golf simulators, driving range, bowling center or family entertainment center) by reading the venue's own website.
 
@@ -25,6 +35,7 @@ A PDF the venue links to from its own website (a party menu or price list) is th
 
 Always answer by calling the save_setup tool once, with no text reply. Fill it in from what the pages say. Rules:
 - Use only facts the pages state. Never invent a price, an hour, a package or a policy. When something isn't on the pages, use the safest empty value (an empty list, null, 0) and add a short plain line about it to "unsure", for example "No party prices on the website" or "Hours for Sunday not listed".
+- The venue's owner reads every "unsure" line. Write them in plain words an owner would use, and never name the setup's own fields (no otherLinks, partyUrl, guestsPerUnit, unit.count, hoursUnclear, notStated, priceListed or any other field name).
 - Prices are plain numbers in the venue's currency, without symbols. Hours are 24-hour HH:MM in the venue's local time.
 - booking.partyUrl is the page where a guest books a party or event online, if the site has one, copied exactly from the page links. otherLinks are other booking pages (casual bays, open bowling, gift cards), copied exactly.
 - slug is short, lowercase, letters, numbers and hyphens, from the venue's name. ids are the same style.
@@ -82,8 +93,9 @@ function pagesText(site: SitePages): string {
   return `<website>\n${pages}\n\n<links>\n${links}\n</links>\n</website>`
 }
 
-export async function draftFromSite(website: string, contactEmail: string | null): Promise<Draft> {
-  const site = await readVenueSite(website)
+export async function draftFromSite(website: string, contactEmail: string | null, address?: string | null): Promise<Draft> {
+  // A chain venue's street address keeps the reader on the owner's own city (see placeWords).
+  const site = await readVenueSite(website, { address })
   // A party or price-list PDF the venue links to is read with the pages, as an owner's upload would be.
   const pdfs: Anthropic.ContentBlockParam[] = site.pdfs.map((f) => ({
     type: 'document',
@@ -96,11 +108,24 @@ export async function draftFromSite(website: string, contactEmail: string | null
     sources: [...site.pages.map((p) => p.url), ...site.pdfs.map((f) => f.url)],
   })
   // Every saved price is looked for, word for word, on the pages read. One the pages don't write as a
-  // price goes on the owner's checklist, so nothing reaches a guest that the venue never set.
-  const unconfirmed = checkPrices(d.profile, site.pages.map((p) => p.text)).filter((f) => f.found !== 'priced')
-  if (unconfirmed.length) {
-    d.unconfirmed = unconfirmed
-    d.unsure = [...unconfirmed.map(unconfirmedLine), ...d.unsure].slice(0, 30)
+  // price is taken out of the setup and named on the owner's list, so nothing reaches a guest that
+  // the venue never set.
+  const kept = keepConfirmedPrices(d.profile, site.pages.map((p) => p.text))
+  if (kept.dropped.length) {
+    d.profile = kept.profile
+    d.unconfirmed = kept.dropped
+    d.unsure = [...kept.dropped.map(droppedLine), ...d.unsure].slice(0, 30)
+  }
+  // Party lengths, guest limits, guests per bay and whether an hourly price is per bay are
+  // looked for on the pages too; any the pages don't write is marked so the chat leaves it
+  // to the team (Nov 26: 4 of 9 chats told guests the reader's guesses as fact).
+  d.profile = markGuesses(d.profile, site.pages.map((p) => p.text), d.unsure)
+  const line = guessesLine(d.profile)
+  if (line) d.unsure = [line, ...d.unsure].slice(0, 30)
+  // A chain's page that covers every location: other cities' copies were skipped, so ask which is theirs.
+  if (site.locationCopies > 0) {
+    d.unsure = [LOCATION_LINE, ...d.unsure].slice(0, 30)
+    d.locations = site.locations
   }
   if (!hasAnyPrice(d.profile) && site.bookingHosts.length > 0) {
     throw new SiteError(
@@ -173,7 +198,9 @@ async function draftFrom(
       role: 'user',
       content: [
         ...material,
-        { type: 'text', text: `Draft the setup for this venue.${contactEmail ? ` The owner's contact email is ${contactEmail}; use it for handoff.email if the material shows no events email.` : ''}` },
+        // The owner's email isn't given to the reader: it's set on the setup afterwards, so it can't
+        // turn up as a note on the owner's list (Nov 26, Classic Skating).
+        { type: 'text', text: 'Draft the setup for this venue.' },
       ],
     },
   ]
@@ -202,11 +229,15 @@ async function draftFrom(
     const out = draftWrapper.safeParse(call.input)
     try {
       if (!out.success) throw out.error
-      const profile = keepPriceRanges(flagUnclearDays(
+      const read = keepPriceRanges(flagUnclearDays(
         flagUnpricedCharges(trimLinks(parseProfile({ ...(out.data.setup as object), sample: false, prospect: false, website })), out.data.unsure),
         out.data.unsure,
       ))
-      return { profile, unsure: out.data.unsure, sources: meta.sources, usage }
+      // The email the owner typed is where guest requests go, never one read off the website
+      // (Nov 25: two venues' test requests went to the site's address instead).
+      const profile = contactEmail ? { ...read, handoff: { email: contactEmail, webhookUrl: null } } : read
+      const unsure = plainLines(out.data.unsure.filter((u) => !/\bhand-?off\b/i.test(u) || !/e-?mail/i.test(u)))
+      return { profile, unsure, sources: meta.sources, usage }
     } catch (e) {
       const problems = e instanceof z.ZodError ? e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n') : String(e)
       lastProblem = problems
