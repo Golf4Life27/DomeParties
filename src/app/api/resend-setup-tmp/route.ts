@@ -5,7 +5,7 @@ import { promises as dns } from 'node:dns'
 
 export const dynamic = 'force-dynamic'
 const KEY = 'b2a90262a6d761f8a89faeea'
-const DOMAIN = 'whitetailridgegc.com'
+const DOMAIN = 'whitetailridgegolfdome.com'
 
 async function rs(path: string, init?: RequestInit) {
   const r = await fetch('https://api.resend.com' + path, {
