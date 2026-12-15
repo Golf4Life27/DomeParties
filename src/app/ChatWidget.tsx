@@ -154,7 +154,7 @@ export default function ChatWidget({
   const [anchor, setAnchor] = useState<{ right: number; top: number } | null>(null)
 
   // The venue product's pages are another business's pages: no dome bubble there.
-  const suppressed = (pathname?.startsWith('/admin') ?? false) || (pathname?.startsWith('/for-venues') ?? false)
+  const suppressed = (pathname?.startsWith('/admin') ?? false)
 
   const mount = useCallback(() => {
     // onReady fires again on re-mount; mounting twice would stack two bubbles.
