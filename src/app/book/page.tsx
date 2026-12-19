@@ -104,6 +104,16 @@ const EVENT_TYPES = [
 const STEPS = ['Start', 'Package', 'Date & time', 'Your details', 'Pay']
 const progressIndex = (step: number) => (step <= 2 ? step : step <= 5 ? 3 : 4)
 
+function formatDateShort(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  })
+}
+
 function todayLocal(): string {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -128,6 +138,9 @@ export default function BookPage() {
   const [dateStr, setDateStr] = useState('')
   const [slots, setSlots] = useState<Slot[]>([])
   const [slotsLoading, setSlotsLoading] = useState(false)
+  // The next dates that really have a start time, shown as one-tap buttons
+  // when the date screen opens (see /api/availability/open-dates).
+  const [openDates, setOpenDates] = useState<{ date: string; times: number; firstLabel: string }[] | null>(null)
   // Why a date came back empty, and the next one that isn't. Without these the
   // customer is guess-and-checking a calendar with no visible pattern.
   const [emptyReason, setEmptyReason] = useState<'closed' | 'too_soon' | 'full' | null>(null)
@@ -465,6 +478,31 @@ export default function BookPage() {
     [packageId, partySize],
   )
 
+  // Load the next open dates when the date screen opens, so a family taps a
+  // date that works instead of guessing one into a blank box.
+  useEffect(() => {
+    if (step !== 2 || !packageId) return
+    const controller = new AbortController()
+    fetch(`/api/availability/open-dates?partySize=${partySize}&packageId=${packageId}&count=6`, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setOpenDates(d?.dates ?? []))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [step, packageId, partySize])
+
+  // A date is saved to the draft as soon as it is picked, before any time, so
+  // the booking record shows which date a family looked at when they stop on
+  // this screen. Nothing reads a draft's date without a start time (reminders
+  // need both), and resuming a draft reloads that date's times.
+  function pickDate(d: string) {
+    setDateStr(d)
+    if (!d) return
+    loadSlots(d)
+    patchDraft({ dateStr: d })
+  }
+
   // Picking a time no longer moves on by itself: the hold box opens under the
   // times and asks who the party is for.
   async function chooseSlot(s: Slot) {
@@ -786,15 +824,35 @@ export default function BookPage() {
           {/* STEP 2 — Date & time */}
           {step === 2 && (
             <Section title="Choose your date & time" subtitle={`Online bookings start ${leadDays} days out so we can set staff and order food. Sooner than that? Pick the date and send a short-notice request.`}>
-              <Label>Event date</Label>
+              {openDates === null ? (
+                <p className="mb-4 text-sm text-foreground/60">Finding the next open dates…</p>
+              ) : openDates.length > 0 ? (
+                <div className="mb-6">
+                  <Label>Next open dates</Label>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {openDates.map((o) => (
+                      <button
+                        key={o.date}
+                        onClick={() => pickDate(o.date)}
+                        className={`rounded-lg border px-3 py-3 text-left text-sm font-medium transition hover:border-brand hover:bg-brand-light ${
+                          dateStr === o.date ? 'border-brand bg-brand-light ring-2 ring-brand' : 'border-white/15 bg-surface'
+                        }`}
+                      >
+                        {formatDateShort(o.date)}
+                        <span className="mt-0.5 block text-xs text-foreground/60">
+                          {o.times} start time{o.times === 1 ? '' : 's'} · from {o.firstLabel}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              <Label>{openDates && openDates.length > 0 ? 'Or pick any date' : 'Event date'}</Label>
               <input
                 type="date"
                 min={minDate}
                 value={dateStr}
-                onChange={(e) => {
-                  setDateStr(e.target.value)
-                  if (e.target.value) loadSlots(e.target.value)
-                }}
+                onChange={(e) => pickDate(e.target.value)}
                 className="w-full rounded-lg border border-white/20 px-4 py-3 outline-none focus:border-brand sm:w-auto"
               />
 
@@ -838,10 +896,7 @@ export default function BookPage() {
                       )}
                       {nextAvailableDate && (
                         <button
-                          onClick={() => {
-                            setDateStr(nextAvailableDate)
-                            loadSlots(nextAvailableDate)
-                          }}
+                          onClick={() => pickDate(nextAvailableDate)}
                           className="mt-2 rounded-lg bg-brand px-3 py-2 text-sm font-semibold text-white transition hover:bg-brand-light"
                         >
                           Next opening: {formatDateLong(nextAvailableDate)} — use this date
