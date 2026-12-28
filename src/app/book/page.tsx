@@ -151,6 +151,12 @@ export default function BookPage() {
   const [slotsError, setSlotsError] = useState(false)
   // Rapid date clicking can land responses out of order; only the newest wins.
   const slotReqRef = useRef(0)
+  // The hold box (name and phone) opens below the list of start times. On a
+  // phone that list runs two buttons wide for a dozen rows or more, so the box
+  // opened off screen and the tap looked like it did nothing. In the first 3
+  // days of the open-dates screen, 6 families picked a time and none gave a
+  // name. Tapping a time now brings the box into view.
+  const holdRef = useRef<HTMLDivElement>(null)
   const [startMinutes, setStartMinutes] = useState<number | null>(null)
   const [fnbPackageId, setFnbPackageId] = useState<string | null>(null)
   const [addOns, setAddOns] = useState<Record<string, number>>({})
@@ -508,6 +514,10 @@ export default function BookPage() {
   async function chooseSlot(s: Slot) {
     setError(null)
     setStartMinutes(s.startMinutes)
+    // Wait one frame so the box is on the page before scrolling to it.
+    requestAnimationFrame(() =>
+      holdRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    )
     await patchDraft({ dateStr, startMinutes: s.startMinutes })
   }
 
@@ -938,7 +948,7 @@ export default function BookPage() {
               {/* Hold box: the name and phone come with the time, so a family
                   who stops after this still leaves someone staff can call. */}
               {startMinutes !== null && slots.some((s) => s.startMinutes === startMinutes) && (
-                <div className="mt-6 rounded-xl border border-brand/40 bg-brand/10 p-4">
+                <div ref={holdRef} className="mt-6 scroll-mt-24 rounded-xl border border-brand/40 bg-brand/10 p-4">
                   <h3 className="font-semibold text-brand">
                     Hold {formatDateLong(dateStr)} at {minutesToLabel(startMinutes)}
                   </h3>
