@@ -35,5 +35,22 @@ export async function GET() {
   )
 
   const waiver = await activeWaiver()
-  return NextResponse.json({ setting, packages: enriched, fnb, addOns, waiver })
+  // This route is public, so it sends only the settings the booking page reads.
+  // It used to send the whole settings row, which put the staff alert email
+  // addresses (and internal fields like the digest date) in front of anyone who
+  // opened the URL.
+  const publicSetting = {
+    bayCapacity: setting.bayCapacity,
+    leadTimeDaysOnline: setting.leadTimeDaysOnline,
+    maxGolfers: setting.maxGolfers,
+    maxFnbGuests: setting.maxFnbGuests,
+    depositPercent: setting.depositPercent,
+    cardFeePct: setting.cardFeePct,
+    serviceChargePct: setting.serviceChargePct,
+    taxPct: setting.taxPct,
+    cancelHoursLarge: setting.cancelHoursLarge,
+    cancelHoursSmall: setting.cancelHoursSmall,
+    cancelLargeThreshold: setting.cancelLargeThreshold,
+  }
+  return NextResponse.json({ setting: publicSetting, packages: enriched, fnb, addOns, waiver })
 }
