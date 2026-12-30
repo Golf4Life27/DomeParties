@@ -175,6 +175,9 @@ export default function BookPage() {
   const [quote, setQuote] = useState<Quote | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Problems with the reserve card show inside the card, next to the button,
+  // so a family on a phone isn't scrolled back to the top of the page.
+  const [reserveError, setReserveError] = useState<string | null>(null)
   const [payment, setPayment] = useState<{
     mode: 'dev' | 'stripe' | 'covered'
     clientSecret: string | null
@@ -521,21 +524,54 @@ export default function BookPage() {
     await patchDraft({ dateStr, startMinutes: s.startMinutes })
   }
 
-  async function holdTime() {
-    setError(null)
+  // Reserve straight from the time screen. Families from the birthday ads
+  // picked a time and then stopped: of 24 who picked one between Nov 30 and
+  // Dec 29, 1 gave a name and none paid, while 14 of 37 other families gave a
+  // name and 5 paid. Between the time and the payment form they met two screens
+  // and up to nine fields. Now the time card holds what checkout needs (name,
+  // mobile, the terms box) and goes straight to payment. The "how did you hear"
+  // question stays, but optional; notes and food come after the deposit.
+  async function reserveNow() {
+    setReserveError(null)
     if (!name.trim()) {
-      setError('Please enter your name so we can hold this time for you.')
+      setReserveError('Please enter your name so we can reserve this time for you.')
       return
     }
     if (phone.replace(/\D/g, '').length < 10) {
-      setError('Please enter a phone number we can reach you at.')
+      setReserveError('Please enter a mobile number we can reach you at.')
+      return
+    }
+    if (!waiverSigned) {
+      setReserveError('Please tick the box to agree to the reservation terms.')
       return
     }
     setBusy(true)
     try {
-      await patchDraft({ customerName: name.trim(), customerPhone: phone.trim() })
-      if (waiverName === '' || waiverName === name) setWaiverName(name.trim())
-      setStep(5)
+      await patchDraft({
+        customerName: name.trim(),
+        customerPhone: phone.trim(),
+        ...(heard ? { heardAbout: heard } : {}),
+        waiverSigned: true,
+        // The name they just typed is the signature, as on the old details
+        // screen until someone else signed.
+        waiverSignedName: name.trim(),
+        waiverGuardian,
+        partySize,
+        fnbGuests,
+        addOns: addOnSelections,
+      })
+      setWaiverName(name.trim())
+      const res = await fetch(`/api/bookings/${draftId}/checkout`, { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok) {
+        setReserveError(data.error ?? 'Could not start checkout.')
+        return
+      }
+      await refreshPayment()
+      track('begin_checkout', { value: (quote?.total ?? 0) / 100, reference: draftId ?? undefined })
+      setStep(6)
+    } catch {
+      setReserveError('Checkout failed. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -945,16 +981,30 @@ export default function BookPage() {
                 </div>
               )}
 
-              {/* Hold box: the name and phone come with the time, so a family
-                  who stops after this still leaves someone staff can call. */}
+              {/* Reserve card: everything checkout needs, on the time screen,
+                  so a family goes from a time to the payment form in one tap. */}
               {startMinutes !== null && slots.some((s) => s.startMinutes === startMinutes) && (
                 <div ref={holdRef} className="mt-6 scroll-mt-24 rounded-xl border border-brand/40 bg-brand/10 p-4">
                   <h3 className="font-semibold text-brand">
-                    Hold {formatDateLong(dateStr)} at {minutesToLabel(startMinutes)}
+                    Reserve {formatDateLong(dateStr)} at {minutesToLabel(startMinutes)}
                   </h3>
-                  <p className="mt-1 text-sm text-foreground/70">
-                    Who&apos;s the host? We&apos;ll only call if something comes up with your time.
-                  </p>
+                  {quote && (
+                    <div className="mt-2 rounded-lg bg-white/5 p-3 text-sm">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-foreground/70">
+                          {partySize} golfer{partySize === 1 ? '' : 's'}, {(selectedPkg?.durationMinutes ?? 120) / 60} hours
+                        </span>
+                        <span className="font-semibold">{formatCents(quote.total)} total</span>
+                      </div>
+                      <div className="mt-1 flex items-baseline justify-between gap-2">
+                        <span className="text-foreground/70">Due today to reserve</span>
+                        <span className="text-lg font-bold text-brand">{formatCents(dueNow)}</span>
+                      </div>
+                      <p className="mt-1 text-xs text-foreground/60">
+                        The rest is paid at your party. Food and drinks are picked after you reserve.
+                      </p>
+                    </div>
+                  )}
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
                     <div>
                       <Label>Your name</Label>
@@ -979,17 +1029,58 @@ export default function BookPage() {
                       />
                     </div>
                   </div>
-                  <div className="mt-4">
-                    <PrimaryButton onClick={holdTime} disabled={busy}>
-                      {busy ? 'Holding…' : 'Hold this time →'}
-                    </PrimaryButton>
+                  <label className="mt-3 flex items-start gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={waiverSigned}
+                      onChange={(e) => setWaiverSigned(e.target.checked)}
+                      className="mt-1"
+                    />
+                    <span>I agree to the reservation terms and safety rules.</span>
+                  </label>
+                  <details className="mt-1 text-xs text-foreground/70">
+                    <summary className="cursor-pointer text-brand underline">Read the terms</summary>
+                    <div className="mt-2 max-h-56 overflow-y-auto whitespace-pre-line rounded bg-white/5 p-3 leading-relaxed">
+                      {catalog.waiver?.body ?? 'Loading terms…'}
+                    </div>
+                    <label className="mt-2 flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={waiverGuardian}
+                        onChange={(e) => setWaiverGuardian(e.target.checked)}
+                        className="mt-1"
+                      />
+                      <span>
+                        I am signing as the parent/guardian for guests under 18, and a guest aged
+                        21+ will supervise them.
+                      </span>
+                    </label>
+                  </details>
+                  <div className="mt-3">
+                    <Label>How did you hear about us? (optional)</Label>
+                    <select
+                      value={heard}
+                      onChange={(e) => setHeard(e.target.value as HeardOption | '')}
+                      className="w-full rounded-lg border border-white/20 bg-surface px-4 py-3 outline-none focus:border-brand"
+                    >
+                      <option value="">Choose one</option>
+                      {HEARD_OPTIONS.map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  {quote && (
-                    <p className="mt-2 text-xs text-foreground/60">
-                      Next: one quick screen, then {formatCents(dueNow)} today locks it in. Food and drinks
-                      are picked after you reserve.
+                  {reserveError && (
+                    <p role="alert" className="mt-4 rounded-lg bg-red-400/10 p-3 text-sm text-red-300 ring-1 ring-red-400/30">
+                      {reserveError}
                     </p>
                   )}
+                  <div className="mt-4">
+                    <PrimaryButton onClick={reserveNow} disabled={busy}>
+                      {busy ? 'Reserving…' : quote ? `Reserve for ${formatCents(dueNow)} →` : 'Reserve this time →'}
+                    </PrimaryButton>
+                  </div>
                 </div>
               )}
               <BackButton onClick={() => setStep(1)} />
