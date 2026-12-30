@@ -175,6 +175,9 @@ export default function BookPage() {
   const [quote, setQuote] = useState<Quote | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Problems with the reserve card show inside the card, next to the button,
+  // so a family on a phone isn't scrolled back to the top of the page.
+  const [reserveError, setReserveError] = useState<string | null>(null)
   const [payment, setPayment] = useState<{
     mode: 'dev' | 'stripe' | 'covered'
     clientSecret: string | null
@@ -529,17 +532,17 @@ export default function BookPage() {
   // mobile, the terms box) and goes straight to payment. The "how did you hear"
   // question stays, but optional; notes and food come after the deposit.
   async function reserveNow() {
-    setError(null)
+    setReserveError(null)
     if (!name.trim()) {
-      setError('Please enter your name so we can reserve this time for you.')
+      setReserveError('Please enter your name so we can reserve this time for you.')
       return
     }
     if (phone.replace(/\D/g, '').length < 10) {
-      setError('Please enter a mobile number we can reach you at.')
+      setReserveError('Please enter a mobile number we can reach you at.')
       return
     }
     if (!waiverSigned) {
-      setError('Please tick the box to agree to the reservation terms.')
+      setReserveError('Please tick the box to agree to the reservation terms.')
       return
     }
     setBusy(true)
@@ -561,14 +564,14 @@ export default function BookPage() {
       const res = await fetch(`/api/bookings/${draftId}/checkout`, { method: 'POST' })
       const data = await res.json()
       if (!res.ok) {
-        setError(data.error ?? 'Could not start checkout.')
+        setReserveError(data.error ?? 'Could not start checkout.')
         return
       }
       await refreshPayment()
       track('begin_checkout', { value: (quote?.total ?? 0) / 100, reference: draftId ?? undefined })
       setStep(6)
     } catch {
-      setError('Checkout failed. Please try again.')
+      setReserveError('Checkout failed. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -1068,6 +1071,11 @@ export default function BookPage() {
                       ))}
                     </select>
                   </div>
+                  {reserveError && (
+                    <p role="alert" className="mt-4 rounded-lg bg-red-400/10 p-3 text-sm text-red-300 ring-1 ring-red-400/30">
+                      {reserveError}
+                    </p>
+                  )}
                   <div className="mt-4">
                     <PrimaryButton onClick={reserveNow} disabled={busy}>
                       {busy ? 'Reserving…' : quote ? `Reserve for ${formatCents(dueNow)} →` : 'Reserve this time →'}
