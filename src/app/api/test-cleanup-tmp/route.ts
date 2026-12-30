@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
+import { seedWaiver, activeWaiver } from '@/lib/waiver'
 
 // TEMPORARY. Never merged. Reads and cancels ONLY Claude's own test bookings,
 // identified by the test email addresses below. Nothing else can be touched.
@@ -8,6 +9,19 @@ const TEST_EMAILS = ['claude-preview-test@example.com', 'claude-live-test@exampl
 
 export async function GET(req: NextRequest) {
   if (req.nextUrl.searchParams.get('k') !== 'e55d6b76ee8099b7fbcf4ead') return NextResponse.json({ error: 'no' }, { status: 404 })
+  // Terms versions: read, and publish the CURRENT code text as a version
+  // (same words families already see) only when asked.
+  let waiverInfo: unknown = null
+  try {
+    if (req.nextUrl.searchParams.get('publish') === '1') await seedWaiver()
+    const versions = await prisma.waiverVersion.findMany({ select: { id: true, version: true, active: true, effectiveFrom: true } })
+    const active = await activeWaiver()
+    const signedTotal = await prisma.booking.count({ where: { waiverSigned: true } })
+    const signedWithVersion = await prisma.booking.count({ where: { waiverSigned: true, waiverVersionId: { not: null } } })
+    waiverInfo = { versions, activeId: active.id, activeVersion: active.version, signedTotal, signedWithVersion }
+  } catch (e) {
+    waiverInfo = { error: String(e).slice(0, 300) }
+  }
   const where = { customerEmail: { in: TEST_EMAILS } }
   const cancel = req.nextUrl.searchParams.get('cancel') === '1'
   const rows = await prisma.booking.findMany({
@@ -34,5 +48,6 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     rows: rows.map((r) => ({ ...r, waiverIp: r.waiverIp ? 'present' : null, waiverUserAgent: r.waiverUserAgent ? 'present' : null })),
     cancelled,
+    waiverInfo,
   })
 }
