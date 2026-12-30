@@ -202,6 +202,19 @@ export default function BookPage() {
       .catch(() => setError('Could not load packages. Please refresh.'))
   }, [])
 
+  // SCREENSHOT-ONLY demo (temporary branch, never merged): opens the date
+  // screen for a 12-guest birthday with no draft, so nothing is written.
+  useEffect(() => {
+    if (!catalog) return
+    if (new URLSearchParams(window.location.search).get('demo') !== '1') return
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setEventType('BIRTHDAY')
+    setPartySize(12)
+    setPackageId('cmrqqn88c001p04l4xaeis7j7')
+    setStep(2)
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [catalog])
+
   // Embedded mode (in an iframe on the marketing site): hide chrome + auto-resize.
   // Set after mount (not a lazy initializer) to avoid an SSR hydration mismatch.
   useEffect(() => {
